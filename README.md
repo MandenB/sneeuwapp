@@ -15,7 +15,7 @@ A ski-weather overview for the European Alps. Type a resort, village, or nearby 
 
 Location search uses Open-Meteo geocoding and filters results to the Alpine region. The last selected location is saved in the browser and restored on the next visit; it is not synced between devices or accounts. Where a Skiinfo webcam URL can be constructed for the selected location, a link opens its webcam page in a new tab. The location forecast uses the selected point and its geocoded elevation. The upper-mountain forecast uses the same coordinates at a separately adjustable elevation, initially set 1,200 m higher (up to 4,500 m). Neither point represents every elevation or terrain feature in a resort.
 
-The 3D map uses Mapterhorn elevation tiles and OpenFreeMap vector tiles styled with a winter palette, with source attribution shown on the map. Terrain resolution varies by region. Optional ski-run and lift overlays query OpenStreetMap through the global [VK Maps Overpass API](https://maps.mail.ru/osm/tools/overpass/); coverage depends on OSM mapping and service availability. The optional slope-angle overlay is derived from the visible terrain samples and is an approximate terrain characteristic, not an avalanche forecast or safety assessment.
+The 3D map uses Mapterhorn elevation tiles and OpenFreeMap vector tiles styled with a winter palette, with source attribution shown on the map. Terrain resolution varies by region. When zoomed out, the map shows every named ski area in the Alps; selecting one zooms in and offers a shortcut to its forecast. Ski runs and lifts come from OpenStreetMap as pre-built vector tiles, so only the part in view is downloaded, simplified for the zoom level; coverage depends on OSM mapping within the Alpine region. The optional slope-angle overlay is derived from the visible terrain samples and is an approximate terrain characteristic, not an avalanche forecast or safety assessment.
 
 Weather data is provided by [Open-Meteo](https://open-meteo.com/) with no API key. The app requests a catalogue of known global and Alpine regional model feeds, then displays models that return data for the selected location and chart variable. The graph extends through the longest available forecast for the selected variable (up to 16 days) and does not fill unavailable model data. Click or focus the graph and use the arrow keys to inspect each model at a forecast time. Model availability and forecast duration vary by location and variable; shorter coverage is marked. The catalogue may not include every model Open-Meteo adds. A mean uses available model data and is a guide, not a separate forecast or certainty.
 
@@ -29,6 +29,19 @@ The historical snow-depth tab requests the selected October–September season f
 npm install
 npm run dev
 ```
+
+## Map data
+
+```sh
+npm run data:ski-tiles
+```
+
+Run this once before `npm run dev` to see runs and lifts locally. It cuts the lines in `public/data/ski-lines.json.gz` into map tiles (`public/data/ski-lines.pmtiles`, not in git) without downloading anything.
+
+- `npm run data:ski-refresh` first asks the [VK Maps Overpass API](https://maps.mail.ru/osm/tools/overpass/) which runs and lifts were added, changed, or removed in OpenStreetMap since the last time, and fetches only those. Without a `ski-lines.json.gz` it downloads the whole Alps.
+- `npm run data:ski-areas` refreshes `public/data/ski-areas.geojson`, the ski areas shown when zoomed out.
+
+The deploy workflow refreshes the runs and lifts every Monday and when started manually, continuing from the copy that is online. A normal push does not contact OpenStreetMap.
 
 ## Build and check
 

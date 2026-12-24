@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react'
 import './App.css'
+import type { SkiArea } from './MapView.tsx'
 
 const MapView = lazy(() => import('./MapView.tsx'))
 
@@ -299,6 +300,42 @@ async function searchAlpineLocations(query: string, signal: AbortSignal): Promis
       longitude: location.longitude,
       elevation: Number.isFinite(location.elevation) ? location.elevation : 0,
     }))
+}
+
+async function getElevation(latitude: number, longitude: number): Promise<number> {
+  const url = new URL('https://api.open-meteo.com/v1/elevation')
+  url.search = new URLSearchParams({ latitude: String(latitude), longitude: String(longitude) }).toString()
+  const response = await fetch(url, { signal: AbortSignal.timeout(8_000) })
+  if (!response.ok) throw new Error('Elevation is unavailable right now. Please try again.')
+  const data = (await response.json()) as { elevation?: unknown[] }
+  const elevation = data.elevation?.[0]
+  if (typeof elevation !== 'number' || !Number.isFinite(elevation)) {
+    throw new Error('No elevation is available for this ski area.')
+  }
+  return Math.round(elevation)
+}
+
+async function resolveSkiArea(area: SkiArea): Promise<Resort> {
+  const maxDistanceKm = 10
+  const distanceKm = (location: Resort) => Math.hypot(
+    (location.latitude - area.latitude) * 111.32,
+    (location.longitude - area.longitude) * 111.32 * Math.cos(area.latitude * (Math.PI / 180)),
+  )
+  const matches = await searchAlpineLocations(area.name, AbortSignal.timeout(8_000)).catch(() => [])
+  const nearest = matches
+    .filter((location) => distanceKm(location) <= maxDistanceKm)
+    .sort((a, b) => distanceKm(a) - distanceKm(b))[0]
+  if (nearest) return nearest
+
+  return {
+    id: `ski-area-${area.latitude},${area.longitude}`,
+    name: area.name,
+    country: '',
+    countryCode: '',
+    latitude: area.latitude,
+    longitude: area.longitude,
+    elevation: await getElevation(area.latitude, area.longitude),
+  }
 }
 
 async function getWeather(resort: Resort, signal: AbortSignal, elevation = resort.elevation): Promise<WeatherData> {
@@ -1485,6 +1522,15 @@ function App() {
     setSearchError('')
   }
 
+  async function openSkiAreaForecast(area: SkiArea) {
+    try {
+      chooseResort(await resolveSkiArea(area))
+      selectMainTab('forecast')
+    } catch (failure) {
+      setSearchError(failure instanceof Error ? failure.message : 'This ski area could not be opened.')
+    }
+  }
+
   function applyUpperElevationInput() {
     const parsedElevation = Number(upperElevationInput)
     const nextElevation = upperElevationInput.trim() === '' || !Number.isFinite(parsedElevation)
@@ -1546,7 +1592,7 @@ function App() {
   const webcamUrl = getSkiInfoWebcamUrl(resort)
 
   return (
-    <main className="app-shell">
+    <main className={`app-shell${activeTab === 'map' ? ' map-mode' : ''}`}>
       <header className="topbar">
         <a className="brand" href="/" aria-label="Alpine report home">
           <span className="brand-mark" aria-hidden="true">⌁</span>
@@ -1868,6 +1914,7 @@ function App() {
               latitude={resort.latitude}
               longitude={resort.longitude}
               resortName={resort.name}
+              onSelectArea={openSkiAreaForecast}
             />
           </Suspense>
         )}

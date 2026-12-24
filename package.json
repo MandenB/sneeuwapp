@@ -7,14 +7,20 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint src",
+    "data:ski-areas": "node scripts/build-ski-areas.mjs",
+    "data:ski-tiles": "node scripts/build-ski-tiles.mjs",
+    "data:ski-refresh": "node scripts/build-ski-tiles.mjs --refresh",
     "preview": "vite preview"
   },
   "dependencies": {
     "maplibre-gl": "^6.20.0",
+    "pmtiles": "^4.5.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@maplibre/geojson-vt": "^7.0.1",
+    "@maplibre/vt-pbf": "^4.3.3",
     "@types/node": "^24.19.2",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
