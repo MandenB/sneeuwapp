@@ -27,7 +27,7 @@ In supported ski areas the map offers a route planner: choose where you are, by 
 
 ### Using little data
 
-- **Data saver** (on by default on phones) shows a flat map. The elevation data for the 3D mountains is by far the largest download.
+- **Data saver** (on by default on phones) shows a flat map, except in saved areas. The elevation data for the 3D mountains is by far the largest download.
 - **Save ski area** downloads the whole area around the chosen resort, including 3D, runs, lifts and the route planner (about 20 MB for Les 3 Vallées). The saved parts are checked each time the map opens, and missing ones can be downloaded again. After saving, the map and routes there work with hardly any data, or without a connection. Weather always needs a connection.
 - A service worker (`public/sw.js`) keeps the app and every part of the map that was viewed on the device. The worker only runs in the built app: use `npm run build` and `npm run preview` to try it.
 

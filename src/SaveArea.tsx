@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Map as MapLibreMap } from 'maplibre-gl'
 import { checkArea, findOfflineArea, loadSavedAreas, removeSavedAreas, saveArea } from './offlineArea.ts'
 import type { AreaState, OfflineArea } from './offlineArea.ts'
@@ -8,7 +8,7 @@ type SaveAreaProps = {
   latitude: number
   longitude: number
   resortName: string
-  onSaved: () => void
+  onAreasChange: () => void
 }
 
 function hasServiceWorker() {
@@ -16,14 +16,20 @@ function hasServiceWorker() {
 }
 
 /** Saves the whole ski area on the device, so the map needs hardly any data on the mountain. */
-function SaveArea({ map, latitude, longitude, resortName, onSaved }: SaveAreaProps) {
+function SaveArea({ map, latitude, longitude, resortName, onAreasChange }: SaveAreaProps) {
   const [ready, setReady] = useState(hasServiceWorker)
   const [area, setArea] = useState<OfflineArea | null>(null)
   const [state, setState] = useState<AreaState | null>(null)
   const [savedCount, setSavedCount] = useState(0)
   const [removing, setRemoving] = useState(false)
-  const [progress, setProgress] = useState<number | null>(null)
+  const [progress, setProgress] = useState<{ name: string; share: number } | null>(null)
   const [message, setMessage] = useState('')
+  const [checks, setChecks] = useState(0)
+  const onAreasChangeRef = useRef(onAreasChange)
+
+  useEffect(() => {
+    onAreasChangeRef.current = onAreasChange
+  }, [onAreasChange])
 
   useEffect(() => {
     if (!('serviceWorker' in navigator)) return
@@ -37,11 +43,12 @@ function SaveArea({ map, latitude, longitude, resortName, onSaved }: SaveAreaPro
     setArea(null)
     setState(null)
     setRemoving(false)
-    setMessage('')
     findOfflineArea(resortName, latitude, longitude)
       .then(async (found) => {
-        const [foundState, saved] = await Promise.all([checkArea(found), loadSavedAreas()])
+        const foundState = await checkArea(found)
+        const saved = await loadSavedAreas()
         if (!current) return
+        onAreasChangeRef.current()
         setArea(found)
         setState(foundState)
         setSavedCount(saved.length)
@@ -49,7 +56,7 @@ function SaveArea({ map, latitude, longitude, resortName, onSaved }: SaveAreaPro
       // Without the list of areas there is simply no button; the map still works.
       .catch(() => undefined)
     return () => { current = false }
-  }, [resortName, latitude, longitude])
+  }, [resortName, latitude, longitude, checks])
 
   useEffect(() => {
     if (progress === null) return
@@ -58,21 +65,27 @@ function SaveArea({ map, latitude, longitude, resortName, onSaved }: SaveAreaPro
     return () => window.removeEventListener('beforeunload', warn)
   }, [progress])
 
+
+  if (progress !== null) {
+    return (
+      <div className="map-save-area">
+        <progress value={progress.share} aria-label={`Saving ${progress.name}`} />
+        <small>Saving {progress.name}: {Math.floor(progress.share * 100)}%. Keep this page open.</small>
+      </div>
+    )
+  }
   if (!ready || !area || !state) return null
 
-  const refresh = async () => {
-    setState(await checkArea(area))
-    setSavedCount((await loadSavedAreas()).length)
-  }
+  // Someone can be looking at another area by the time this is done.
+  const refresh = () => setChecks((count) => count + 1)
   const save = () => {
-    setProgress(0)
+    setProgress({ name: area.name, share: 0 })
     setMessage('')
-    saveArea(map, area, setProgress)
-      .then(onSaved)
-      .catch(() => setMessage('Saving stopped. Try again; it continues where it left off.'))
+    saveArea(map, area, (share) => setProgress({ name: area.name, share }))
+      .catch(() => setMessage(`Saving ${area.name} stopped. Try again; it continues where it left off.`))
       .finally(() => {
         setProgress(null)
-        void refresh()
+        refresh()
       })
   }
   const remove = () => {
@@ -82,14 +95,6 @@ function SaveArea({ map, latitude, longitude, resortName, onSaved }: SaveAreaPro
       .catch(() => setMessage('The saved map could not be removed.'))
   }
 
-  if (progress !== null) {
-    return (
-      <div className="map-save-area">
-        <progress value={progress} aria-label={`Saving ${area.name}`} />
-        <small>Saving {area.name}: {Math.floor(progress * 100)}%. Keep this page open.</small>
-      </div>
-    )
-  }
   return (
     <div className="map-save-area">
       {state.status === 'saved' && !removing && (
