@@ -1,24 +1,26 @@
 import { useEffect, useRef, useState } from 'react'
-import { Map as MapLibreMap, Marker, NavigationControl, setWorkerUrl } from 'maplibre-gl'
-import type { GeoJSONSource } from 'maplibre-gl'
-import type { Feature, FeatureCollection, LineString, Polygon } from 'geojson'
+import { addProtocol, Map as MapLibreMap, Marker, NavigationControl, Popup, setWorkerUrl } from 'maplibre-gl'
+import type { ExpressionSpecification, GeoJSONSource } from 'maplibre-gl'
+import type { Feature, FeatureCollection, Polygon } from 'geojson'
+import { Protocol } from 'pmtiles'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import 'maplibre-gl/dist/maplibre-gl.css'
 
 setWorkerUrl(workerUrl)
+addProtocol('pmtiles', new Protocol().tile)
+
+export type SkiArea = {
+  name: string
+  latitude: number
+  longitude: number
+}
 
 type MapViewProps = {
+  onSelectArea: (area: SkiArea) => Promise<void>
   active: boolean
   latitude: number
   longitude: number
   resortName: string
-}
-
-type SkiFeatureProperties = {
-  kind: 'piste' | 'lift'
-  difficulty: string
-  name: string
-  liftType: string
 }
 
 type SlopeFeatureProperties = {
@@ -26,123 +28,29 @@ type SlopeFeatureProperties = {
   slopeClass: 'gentle' | 'moderate' | 'steep' | 'very-steep'
 }
 
-type OverpassGeometryPoint = {
-  lat: number
-  lon: number
-}
+type LoadState = 'loading' | 'ready' | 'failed'
 
-type OverpassElement = {
-  type: 'way'
-  id: number
-  tags?: Record<string, string>
-  geometry?: OverpassGeometryPoint[]
-}
-
-type SkiFeatureCollection = FeatureCollection<LineString, SkiFeatureProperties>
 type SlopeFeatureCollection = FeatureCollection<Polygon, SlopeFeatureProperties>
 
-const emptySkiFeatures: SkiFeatureCollection = { type: 'FeatureCollection', features: [] }
 const emptySlopeFeatures: SlopeFeatureCollection = { type: 'FeatureCollection', features: [] }
-const overpassUrl = 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'
-const pisteTypes = 'chair_lift|gondola|cable_car|drag_lift|t-bar|j-bar|platter|magic_carpet|mixed_lift|rope_tow'
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
-}
-
-function overpassGeometry(value: unknown): OverpassGeometryPoint[] {
-  if (!Array.isArray(value)) return []
-  return value.filter((point): point is OverpassGeometryPoint =>
-    isRecord(point) &&
-    typeof point.lat === 'number' &&
-    typeof point.lon === 'number' &&
-    Number.isFinite(point.lat) &&
-    Number.isFinite(point.lon),
-  )
-}
-
-function isOverpassElement(value: unknown): value is OverpassElement {
-  return isRecord(value) &&
-    typeof value.id === 'number' &&
-    value.type === 'way'
-}
-
+const skiAreasUrl = `${import.meta.env.BASE_URL}data/ski-areas.geojson`
+const skiLinesUrl = `pmtiles://${new URL(`${import.meta.env.BASE_URL}data/ski-lines.pmtiles`, window.location.href)}`
+const skiLinesMinZoom = 8
+const pisteColor: ExpressionSpecification = [
+  'match',
+  ['get', 'difficulty'],
+  'novice', '#27864b',
+  'easy', '#287cc2',
+  'intermediate', '#d94b43',
+  'expert', '#343a35',
+  'freeride', '#8e5ca2',
+  '#c98432',
+]
+const skiAreaLayerIds = ['ski-area-dots', 'ski-area-names']
+const alpsBounds: [[number, number], [number, number]] = [[5, 43.7], [16.2, 48.1]]
 function getGeoJSONSource(map: MapLibreMap, id: string): GeoJSONSource | null {
   const source = map.getSource(id)
   return source?.type === 'geojson' ? source as GeoJSONSource : null
-}
-
-function getFeatureName(tags: Record<string, string>): string {
-  return tags.name
-    ?? tags['name:en']
-    ?? tags['piste:ref']
-    ?? tags.ref
-    ?? tags['local_ref']
-    ?? ''
-}
-
-function parseSkiFeatures(value: unknown): SkiFeatureCollection {
-  if (!isRecord(value) || !Array.isArray(value.elements)) {
-    throw new Error('The OpenStreetMap response was not in the expected format.')
-  }
-
-  const features: Feature<LineString, SkiFeatureProperties>[] = []
-  const addedWays = new Set<number>()
-
-  function addFeature(
-    id: number,
-    kind: SkiFeatureProperties['kind'],
-    tags: Record<string, string>,
-    geometry: unknown,
-  ) {
-    const points = overpassGeometry(geometry)
-    if (points.length < 2 || addedWays.has(id)) return
-
-    const rawDifficulty = tags['piste:difficulty'] ?? tags.difficulty ?? ''
-    const difficulty = rawDifficulty === 'novice'
-      ? 'novice'
-      : rawDifficulty === 'easy'
-        ? 'easy'
-        : rawDifficulty === 'intermediate'
-          ? 'intermediate'
-          : rawDifficulty === 'advanced' || rawDifficulty === 'expert'
-            ? 'expert'
-            : rawDifficulty === 'freeride'
-              ? 'freeride'
-              : 'unknown'
-
-    features.push({
-      type: 'Feature',
-      id,
-      properties: {
-        kind,
-        difficulty,
-        name: getFeatureName(tags),
-        liftType: tags.aerialway ?? '',
-      },
-      geometry: {
-        type: 'LineString',
-        coordinates: points.map((point) => [point.lon, point.lat]),
-      },
-    })
-    addedWays.add(id)
-  }
-
-  value.elements.filter(isOverpassElement).forEach((elementValue) => {
-    const tags = isRecord(elementValue.tags)
-      ? Object.fromEntries(
-        Object.entries(elementValue.tags).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
-      )
-      : {}
-
-    if (typeof tags.aerialway === 'string') {
-      addFeature(elementValue.id, 'lift', tags, elementValue.geometry)
-    } else if (tags['piste:type'] === 'downhill') {
-      addFeature(elementValue.id, 'piste', tags, elementValue.geometry)
-    }
-  })
-
-  return { type: 'FeatureCollection', features }
 }
 
 function slopeClass(degrees: number): SlopeFeatureProperties['slopeClass'] {
@@ -229,7 +137,8 @@ function createSlopeFeatures(map: MapLibreMap): SlopeFeatureCollection {
   return { type: 'FeatureCollection', features }
 }
 
-function MapView({ active, latitude, longitude, resortName }: MapViewProps) {
+function MapView({ active, latitude, longitude, resortName, onSelectArea }: MapViewProps) {
+  const onSelectAreaRef = useRef(onSelectArea)
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
   const markerRef = useRef<Marker | null>(null)
@@ -237,10 +146,17 @@ function MapView({ active, latitude, longitude, resortName }: MapViewProps) {
   const initialResortNameRef = useRef(resortName)
   const [mapLoaded, setMapLoaded] = useState(false)
   const [mapError, setMapError] = useState('')
-  const [pistesVisible, setPistesVisible] = useState(false)
+  const [pistesVisible, setPistesVisible] = useState(true)
+  const [tilesState, setTilesState] = useState<LoadState>('loading')
+  const [slopeLoading, setSlopeLoading] = useState(false)
+  const [layersOpen, setLayersOpen] = useState(false)
   const [slopeVisible, setSlopeVisible] = useState(false)
-  const [pisteStatus, setPisteStatus] = useState('')
+  const [zoomedOut, setZoomedOut] = useState(false)
   const [slopeStatus, setSlopeStatus] = useState('')
+
+  useEffect(() => {
+    onSelectAreaRef.current = onSelectArea
+  }, [onSelectArea])
 
   useEffect(() => {
     if (!containerRef.current) return
@@ -305,8 +221,8 @@ function MapView({ active, latitude, longitude, resortName }: MapViewProps) {
       map.setTerrain({ source: 'terrain', exaggeration: 1 })
 
       map.addSource('ski-overlays', {
-        type: 'geojson',
-        data: emptySkiFeatures,
+        type: 'vector',
+        url: skiLinesUrl,
         attribution: '© OpenStreetMap contributors',
       })
       map.addSource('slope-angle-data', {
@@ -333,42 +249,55 @@ function MapView({ active, latitude, longitude, resortName }: MapViewProps) {
         },
       }, map.getLayer('highway_path') ? 'highway_path' : firstSymbolLayerId)
       map.addLayer({
+        id: 'ski-piste-areas',
+        type: 'fill',
+        source: 'ski-overlays',
+        'source-layer': 'lines',
+        filter: ['==', ['get', 'kind'], 'piste-area'],
+        layout: { visibility: 'none' },
+        paint: { 'fill-color': pisteColor, 'fill-opacity': 0.2 },
+      }, firstSymbolLayerId)
+      map.addLayer({
+        id: 'ski-piste-area-edges',
+        type: 'line',
+        source: 'ski-overlays',
+        'source-layer': 'lines',
+        minzoom: 11,
+        filter: ['==', ['get', 'kind'], 'piste-area'],
+        layout: { visibility: 'none', 'line-join': 'round' },
+        paint: { 'line-color': pisteColor, 'line-opacity': 0.75, 'line-width': 1.2 },
+      }, firstSymbolLayerId)
+      map.addLayer({
         id: 'ski-pistes',
         type: 'line',
         source: 'ski-overlays',
+        'source-layer': 'lines',
         filter: ['==', ['get', 'kind'], 'piste'],
         layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' },
         paint: {
-          'line-color': [
-            'match',
-            ['get', 'difficulty'],
-            'novice', '#27864b',
-            'easy', '#287cc2',
-            'intermediate', '#d94b43',
-            'expert', '#343a35',
-            'freeride', '#8e5ca2',
-            '#c98432',
-          ],
-          'line-width': 3.5,
+          'line-color': pisteColor,
+          'line-width': ['interpolate', ['linear'], ['zoom'], 8, 0.8, 11, 2, 13, 3.5],
         },
       }, firstSymbolLayerId)
       map.addLayer({
         id: 'ski-lifts',
         type: 'line',
         source: 'ski-overlays',
+        'source-layer': 'lines',
         filter: ['==', ['get', 'kind'], 'lift'],
         layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' },
         paint: {
           'line-color': '#813b9b',
           'line-dasharray': [1.5, 1.5],
-          'line-width': 2.8,
+          'line-width': ['interpolate', ['linear'], ['zoom'], 8, 0.6, 11, 1.6, 13, 2.8],
         },
       }, firstSymbolLayerId)
       map.addLayer({
         id: 'ski-piste-names',
         type: 'symbol',
         source: 'ski-overlays',
-        minzoom: 11.5,
+        'source-layer': 'lines',
+        minzoom: 12,
         filter: ['all',
           ['==', ['get', 'kind'], 'piste'],
           ['!=', ['get', 'name'], ''],
@@ -377,6 +306,7 @@ function MapView({ active, latitude, longitude, resortName }: MapViewProps) {
           visibility: 'none',
           'symbol-placement': 'line',
           'text-field': ['get', 'name'],
+          'text-font': ['Noto Sans Regular'],
           'text-size': 11,
           'text-letter-spacing': 0.05,
           'text-max-angle': 30,
@@ -391,7 +321,8 @@ function MapView({ active, latitude, longitude, resortName }: MapViewProps) {
         id: 'ski-lift-names',
         type: 'symbol',
         source: 'ski-overlays',
-        minzoom: 11.5,
+        'source-layer': 'lines',
+        minzoom: 12,
         filter: ['all',
           ['==', ['get', 'kind'], 'lift'],
           ['!=', ['get', 'name'], ''],
@@ -400,6 +331,7 @@ function MapView({ active, latitude, longitude, resortName }: MapViewProps) {
           visibility: 'none',
           'symbol-placement': 'line',
           'text-field': ['get', 'name'],
+          'text-font': ['Noto Sans Regular'],
           'text-size': 11,
           'text-letter-spacing': 0.03,
           'text-max-angle': 30,
@@ -410,7 +342,88 @@ function MapView({ active, latitude, longitude, resortName }: MapViewProps) {
           'text-halo-width': 1.5,
         },
       }, firstSymbolLayerId)
+
+      map.addSource('ski-areas', {
+        type: 'geojson',
+        data: skiAreasUrl,
+        attribution: '© OpenStreetMap contributors',
+      })
+      map.addLayer({
+        id: 'ski-area-dots',
+        type: 'circle',
+        source: 'ski-areas',
+        maxzoom: 12,
+        paint: {
+          'circle-color': '#1f6f9f',
+          'circle-radius': [
+            'interpolate', ['linear'], ['zoom'],
+            5, ['interpolate', ['linear'], ['get', 'sizeKm'], 0, 1.5, 15, 5],
+            10, ['interpolate', ['linear'], ['get', 'sizeKm'], 0, 5, 15, 10],
+          ],
+          'circle-stroke-color': '#ffffff',
+          'circle-stroke-width': 1.2,
+        },
+      })
+      map.addLayer({
+        id: 'ski-area-names',
+        type: 'symbol',
+        source: 'ski-areas',
+        maxzoom: 12,
+        layout: {
+          'symbol-sort-key': ['-', 0, ['get', 'sizeKm']],
+          'text-field': ['get', 'name'],
+          'text-font': ['Noto Sans Regular'],
+          'text-size': 11,
+          'text-anchor': 'top',
+          'text-offset': [0, 0.7],
+          'text-max-width': 9,
+        },
+        paint: {
+          'text-color': '#174f72',
+          'text-halo-color': '#ffffff',
+          'text-halo-width': 1.5,
+        },
+      })
     })
+
+    map.on('click', (event) => {
+      const layers = skiAreaLayerIds.filter((layerId) => map.getLayer(layerId))
+      if (layers.length === 0) return
+      // The dots are small when zoomed out, so also accept taps close to one.
+      const { x, y } = event.point
+      const distanceTo = (feature: Feature) => {
+        if (feature.geometry.type !== 'Point') return Infinity
+        const position = map.project(feature.geometry.coordinates as [number, number])
+        return Math.hypot(position.x - x, position.y - y)
+      }
+      const feature = map.queryRenderedFeatures(event.point, { layers })[0]
+        ?? map.queryRenderedFeatures([[x - 14, y - 14], [x + 14, y + 14]], { layers })
+          .sort((a, b) => distanceTo(a) - distanceTo(b))[0]
+      if (feature?.geometry.type !== 'Point') return
+      const [areaLongitude, areaLatitude] = feature.geometry.coordinates
+      const area = { name: String(feature.properties.name), latitude: areaLatitude, longitude: areaLongitude }
+
+      const content = document.createElement('div')
+      content.className = 'ski-area-popup'
+      const title = document.createElement('strong')
+      title.textContent = area.name
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.textContent = 'View snow forecast'
+      const popup = new Popup({ offset: 12 })
+        .setLngLat([areaLongitude, areaLatitude])
+        .setDOMContent(content)
+      button.addEventListener('click', () => {
+        button.disabled = true
+        button.textContent = 'Loading…'
+        void onSelectAreaRef.current(area).finally(() => popup.remove())
+      })
+      content.append(title, button)
+      popup.addTo(map)
+      map.flyTo({ center: [areaLongitude, areaLatitude], zoom: Math.max(map.getZoom(), 12.5), pitch: 60 })
+    })
+    map.on('mouseenter', skiAreaLayerIds, () => { map.getCanvas().style.cursor = 'pointer' })
+    map.on('mouseleave', skiAreaLayerIds, () => { map.getCanvas().style.cursor = '' })
     map.addControl(
       new NavigationControl({ showZoom: true, showCompass: true, visualizePitch: true }),
       'top-right',
@@ -421,7 +434,19 @@ function MapView({ active, latitude, longitude, resortName }: MapViewProps) {
     markerRef.current.getElement().setAttribute('aria-label', `Selected location: ${initialResortNameRef.current}`)
     markerRef.current.getElement().setAttribute('title', initialResortNameRef.current)
     map.once('load', () => setMapLoaded(true))
+    let tilesFailed = false
+    map.on('movestart', () => {
+      tilesFailed = false
+      setMapError('')
+      setTilesState('loading')
+    })
+    map.on('dataloading', () => setTilesState('loading'))
+    map.on('idle', () => {
+      setTilesState(tilesFailed ? 'failed' : 'ready')
+      setZoomedOut(map.getZoom() < skiLinesMinZoom)
+    })
     map.on('error', () => {
+      tilesFailed = true
       setMapError('Some map or terrain tiles could not be loaded. Check your connection and try again.')
     })
     mapRef.current = map
@@ -437,133 +462,12 @@ function MapView({ active, latitude, longitude, resortName }: MapViewProps) {
     const map = mapRef.current
     if (!map || !mapLoaded) return
 
-    const layerIds = ['ski-pistes', 'ski-lifts', 'ski-piste-names', 'ski-lift-names']
+    const layerIds = ['ski-piste-areas', 'ski-piste-area-edges', 'ski-pistes', 'ski-lifts', 'ski-piste-names', 'ski-lift-names']
     layerIds.forEach((layerId) => {
       if (map.getLayer(layerId)) {
         map.setLayoutProperty(layerId, 'visibility', pistesVisible ? 'visible' : 'none')
       }
     })
-    if (!pistesVisible) {
-      setPisteStatus('')
-      return
-    }
-
-    let debounceTimer: number | undefined
-    let controller: AbortController | null = null
-    let loadedBounds: { south: number; west: number; north: number; east: number } | null = null
-    let pendingBounds: { south: number; west: number; north: number; east: number } | null = null
-
-    async function loadSkiData() {
-      if (map.getZoom() < 10.5) {
-        controller?.abort()
-        controller = null
-        pendingBounds = null
-        setPisteStatus('Zoom in closer to load mapped ski runs and lifts.')
-        return
-      }
-
-      const bounds = map.getBounds()
-      const south = bounds.getSouth()
-      const west = bounds.getWest()
-      const north = bounds.getNorth()
-      const east = bounds.getEast()
-      if (north - south > 0.6 || east - west > 0.6) {
-        controller?.abort()
-        controller = null
-        pendingBounds = null
-        setPisteStatus('Zoom in closer to load mapped ski runs and lifts.')
-        return
-      }
-
-      const visibleBounds = { south, west, north, east }
-      const containsBounds = (outer: typeof visibleBounds, inner: typeof visibleBounds) =>
-        outer.south <= inner.south &&
-        outer.west <= inner.west &&
-        outer.north >= inner.north &&
-        outer.east >= inner.east
-
-      if (loadedBounds && containsBounds(loadedBounds, visibleBounds)) {
-        controller?.abort()
-        controller = null
-        pendingBounds = null
-        return
-      }
-      if (pendingBounds && containsBounds(pendingBounds, visibleBounds)) return
-
-      controller?.abort()
-      controller = null
-      pendingBounds = null
-
-      const latitudePadding = (north - south) * 0.3
-      const longitudePadding = (east - west) * 0.3
-      const queryBounds = {
-        south: Math.max(-90, south - latitudePadding),
-        west: Math.max(-180, west - longitudePadding),
-        north: Math.min(90, north + latitudePadding),
-        east: Math.min(180, east + longitudePadding),
-      }
-      const bbox = `${queryBounds.south},${queryBounds.west},${queryBounds.north},${queryBounds.east}`
-      const query = `[out:json][timeout:30];(way["piste:type"="downhill"](${bbox});way["aerialway"~"^(${pisteTypes})$"](${bbox}););out geom;`
-      const requestController = new AbortController()
-      controller = requestController
-      pendingBounds = queryBounds
-      let timedOut = false
-      const timeout = window.setTimeout(() => {
-        timedOut = true
-        requestController.abort()
-      }, 30_000)
-      setPisteStatus('Loading mapped ski runs and lifts…')
-
-      try {
-        const response = await fetch(overpassUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: new URLSearchParams({ data: query }),
-          signal: requestController.signal,
-        })
-        if (!response.ok) throw new Error(`OpenStreetMap query returned ${response.status}.`)
-
-        const data = parseSkiFeatures(await response.json())
-        const source = getGeoJSONSource(map, 'ski-overlays')
-        if (!source) {
-          throw new Error('The ski overlay source is unavailable.')
-        }
-        source.setData(data)
-        loadedBounds = queryBounds
-        setPisteStatus(data.features.length
-          ? `${data.features.length} mapped lines · © OpenStreetMap contributors`
-          : 'No mapped ski runs or lifts in this view.')
-      } catch (error) {
-        if (requestController.signal.aborted) {
-          if (timedOut) setPisteStatus('The OpenStreetMap query timed out. Zoom in or try again.')
-          return
-        }
-        setPisteStatus(error instanceof Error
-          ? `Could not load ski data: ${error.message}`
-          : 'Could not load ski data. Check your connection and try again.')
-      } finally {
-        window.clearTimeout(timeout)
-        if (controller === requestController) {
-          controller = null
-          pendingBounds = null
-        }
-      }
-    }
-
-    function scheduleLoad() {
-      window.clearTimeout(debounceTimer)
-      debounceTimer = window.setTimeout(() => {
-        void loadSkiData()
-      }, 400)
-    }
-
-    map.on('moveend', scheduleLoad)
-    scheduleLoad()
-    return () => {
-      map.off('moveend', scheduleLoad)
-      window.clearTimeout(debounceTimer)
-      controller?.abort()
-    }
   }, [mapLoaded, pistesVisible])
 
   useEffect(() => {
@@ -580,6 +484,7 @@ function MapView({ active, latitude, longitude, resortName }: MapViewProps) {
     if (!slopeVisible) {
       source.setData(emptySlopeFeatures)
       setSlopeStatus('')
+      setSlopeLoading(false)
       return
     }
 
@@ -604,6 +509,7 @@ function MapView({ active, latitude, longitude, resortName }: MapViewProps) {
           retryTimer = window.setTimeout(calculate, 700)
           return
         }
+        setSlopeLoading(false)
         setSlopeStatus(features.features.length
           ? `${features.features.length.toLocaleString()} approximate terrain cells · not avalanche hazard`
           : 'No terrain elevations available in this view. Try panning or zooming.')
@@ -617,9 +523,11 @@ function MapView({ active, latitude, longitude, resortName }: MapViewProps) {
       window.clearTimeout(retryTimer)
       if (map.getZoom() < 10.5) {
         source.setData(emptySlopeFeatures)
+        setSlopeLoading(false)
         setSlopeStatus('Zoom in closer to calculate slope angles.')
         return
       }
+      setSlopeLoading(true)
       debounceTimer = window.setTimeout(calculate, 300)
     }
 
@@ -643,14 +551,26 @@ function MapView({ active, latitude, longitude, resortName }: MapViewProps) {
   }, [active])
 
   useEffect(() => {
-    mapRef.current?.flyTo({ center: [longitude, latitude], duration: 900 })
+    const map = mapRef.current
+    map?.flyTo({ center: [longitude, latitude], zoom: Math.max(map.getZoom(), 11), duration: 900 })
     markerRef.current?.setLngLat([longitude, latitude])
     markerRef.current?.getElement().setAttribute('aria-label', `Selected location: ${resortName}`)
     markerRef.current?.getElement().setAttribute('title', resortName)
   }, [latitude, longitude, resortName])
 
+  const loadState: LoadState = slopeLoading ? 'loading' : tilesState
+  const loadLabel = loadState === 'loading'
+    ? slopeLoading ? 'Loading slope angles…' : 'Loading map…'
+    : loadState === 'failed'
+      ? 'Part of the map not loaded'
+      : pistesVisible && zoomedOut ? 'All loaded · zoom in for runs' : 'Everything loaded'
+
   return (
     <div className="map-view">
+      <div className={`map-load-indicator ${loadState}`}>
+        <i aria-hidden="true">{loadState === 'ready' ? '✓' : loadState === 'failed' ? '!' : ''}</i>
+        <span role="status">{loadLabel}</span>
+      </div>
       <div
         ref={containerRef}
         className="map-canvas"
@@ -658,6 +578,23 @@ function MapView({ active, latitude, longitude, resortName }: MapViewProps) {
         aria-label={`Interactive 3D terrain map around ${resortName}`}
       />
       <div className="map-overlay-controls" role="group" aria-label="Map overlays">
+        <button
+          type="button"
+          className="map-overview-button"
+          onClick={() => mapRef.current?.fitBounds(alpsBounds, { pitch: 0, bearing: 0 })}
+        >
+          Show all ski areas
+        </button>
+        <button
+          type="button"
+          className="map-layers-toggle"
+          aria-expanded={layersOpen}
+          aria-controls="map-layers"
+          onClick={() => setLayersOpen((open) => !open)}
+        >
+          Layers and legend {layersOpen ? '▴' : '▾'}
+        </button>
+        <div id="map-layers" className={`map-layers${layersOpen ? ' open' : ''}`}>
         <label>
           <input
             type="checkbox"
@@ -668,13 +605,18 @@ function MapView({ active, latitude, longitude, resortName }: MapViewProps) {
         </label>
         {pistesVisible && (
           <>
-            <p className="map-overlay-status" role="status">{pisteStatus}</p>
+            <p className="map-overlay-status" role="status">
+              {zoomedOut
+                ? 'Zoom in or click a ski area to see its runs and lifts.'
+                : '© OpenStreetMap contributors'}
+            </p>
             <div className="map-overlay-legend" aria-label="Ski piste difficulty legend">
               <span><i className="legend-line piste-novice" />Novice</span>
               <span><i className="legend-line piste-easy" />Easy</span>
               <span><i className="legend-line piste-intermediate" />Intermediate</span>
               <span><i className="legend-line piste-expert" />Advanced</span>
               <span><i className="legend-line lift-line" />Lift</span>
+              <span><i className="legend-piste-area" />Mapped piste edges</span>
             </div>
           </>
         )}
@@ -698,6 +640,7 @@ function MapView({ active, latitude, longitude, resortName }: MapViewProps) {
             <p className="map-overlay-warning">Terrain slope only — not avalanche danger or safety advice.</p>
           </>
         )}
+        </div>
       </div>
       <div className="map-location-chip">{resortName}</div>
       {!mapLoaded && !mapError && <div className="map-status" role="status">Loading 3D terrain…</div>}

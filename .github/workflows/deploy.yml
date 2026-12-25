@@ -3,6 +3,8 @@ name: Deploy to GitHub Pages
 "on":
   push:
     branches: [main]
+  schedule:
+    - cron: '17 3 * * 1' # refresh the ski runs and lifts every Monday
   workflow_dispatch:
 
 permissions:
@@ -33,11 +35,29 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Configure GitHub Pages
+        id: pages
+        uses: actions/configure-pages@v5
+
+      # The online copy of the lines is the most recent one; the copy in git is the
+      # starting point for the first deploy. Weekly and manual runs then fetch only
+      # what changed in OpenStreetMap, and keep the lines as they are if that fails.
+      - name: Prepare ski run and lift tiles
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          LIVE_LINES: ${{ steps.pages.outputs.base_url }}/data/ski-lines.json.gz
+        run: |
+          if curl --fail --silent --show-error --location --output live-lines.json.gz "$LIVE_LINES" && gzip --test live-lines.json.gz; then
+            mv live-lines.json.gz public/data/ski-lines.json.gz
+          fi
+          if [ "$EVENT_NAME" = push ]; then
+            npm run data:ski-tiles
+          else
+            npm run data:ski-refresh
+          fi
+
       - name: Build site
         run: npm run build
-
-      - name: Configure GitHub Pages
-        uses: actions/configure-pages@v5
 
       - name: Upload site
         uses: actions/upload-pages-artifact@v3
