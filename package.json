@@ -9,6 +9,7 @@
     "lint": "oxlint src",
     "data:ski-areas": "node scripts/build-ski-areas.mjs",
     "data:ski-tiles": "node scripts/build-ski-tiles.mjs",
+    "data:ski-routes": "node scripts/build-ski-routes.mjs",
     "data:ski-refresh": "node scripts/build-ski-tiles.mjs --refresh",
     "preview": "vite preview"
   },

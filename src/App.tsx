@@ -1,30 +1,10 @@
 import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react'
 import './App.css'
 import type { SkiArea } from './MapView.tsx'
+import { searchAlpineLocations, searchLocations } from './search.ts'
+import type { Resort, SearchOption } from './search.ts'
 
 const MapView = lazy(() => import('./MapView.tsx'))
-
-type Resort = {
-  id: string
-  name: string
-  country: string
-  countryCode: string
-  admin1?: string
-  latitude: number
-  longitude: number
-  elevation: number
-}
-
-type GeocodingResult = {
-  id: number
-  name: string
-  country: string
-  country_code: string
-  admin1?: string
-  latitude: number
-  longitude: number
-  elevation: number
-}
 
 type WeatherValue = number | null
 
@@ -270,38 +250,6 @@ function formatResortLabel(resort: Resort) {
     .join(', ')
 }
 
-async function searchAlpineLocations(query: string, signal: AbortSignal): Promise<Resort[]> {
-  const url = new URL('https://geocoding-api.open-meteo.com/v1/search')
-  url.search = new URLSearchParams({
-    name: query,
-    count: '100',
-    language: 'en',
-    format: 'json',
-  }).toString()
-  const response = await fetch(url, { signal })
-  if (!response.ok) throw new Error('Location search is unavailable right now. Please try again.')
-  const data = (await response.json()) as { results?: GeocodingResult[] }
-  const alpineCountries = new Set(['FR', 'CH', 'IT', 'AT', 'DE', 'SI', 'LI'])
-  return (data.results ?? [])
-    .filter((location) =>
-      alpineCountries.has(location.country_code) &&
-      location.latitude >= 43 &&
-      location.latitude <= 48.7 &&
-      location.longitude >= 5 &&
-      location.longitude <= 17.5,
-    )
-    .map((location) => ({
-      id: String(location.id),
-      name: location.name,
-      country: location.country,
-      countryCode: location.country_code,
-      admin1: location.admin1,
-      latitude: location.latitude,
-      longitude: location.longitude,
-      elevation: Number.isFinite(location.elevation) ? location.elevation : 0,
-    }))
-}
-
 async function getElevation(latitude: number, longitude: number): Promise<number> {
   const url = new URL('https://api.open-meteo.com/v1/elevation')
   url.search = new URLSearchParams({ latitude: String(latitude), longitude: String(longitude) }).toString()
@@ -325,8 +273,10 @@ async function resolveSkiArea(area: SkiArea): Promise<Resort> {
   const nearest = matches
     .filter((location) => distanceKm(location) <= maxDistanceKm)
     .sort((a, b) => distanceKm(a) - distanceKm(b))[0]
-  if (nearest) return nearest
+  return nearest ?? toResort(area)
+}
 
+async function toResort(area: SkiArea): Promise<Resort> {
   return {
     id: `ski-area-${area.latitude},${area.longitude}`,
     name: area.name,
@@ -1355,16 +1305,31 @@ function DetailedForecastTable({
   )
 }
 
+const mainTabStorageKey = 'alpine-report-tab'
+
+/** After a refresh, and without a connection, someone looking at the map gets the map back. */
+function loadMainTab(): MainTab {
+  try {
+    const saved = window.sessionStorage.getItem(mainTabStorageKey)
+    if (saved === 'map' || saved === 'forecast') return saved
+  } catch {
+    // Storage is blocked: use the default.
+  }
+  return navigator.onLine ? 'forecast' : 'map'
+}
+
 function App() {
   const [savedResort] = useState(loadSavedResort)
-  const [activeTab, setActiveTab] = useState<MainTab>('forecast')
-  const [mapOpened, setMapOpened] = useState(false)
+  const [activeTab, setActiveTab] = useState<MainTab>(loadMainTab)
+  const [mapOpened, setMapOpened] = useState(activeTab === 'map')
   const [resort, setResort] = useState(savedResort.resort)
+  const [mapFocusRequest, setMapFocusRequest] = useState(0)
   const [upperElevation, setUpperElevation] = useState(2800)
   const [upperElevationInput, setUpperElevationInput] = useState('2800')
   const [searchText, setSearchText] = useState(() => formatResortLabel(savedResort.resort))
-  const [locationOptions, setLocationOptions] = useState<Resort[]>([])
+  const [locationOptions, setLocationOptions] = useState<SearchOption[]>([])
   const [showSuggestions, setShowSuggestions] = useState(false)
+  const [optionsQuery, setOptionsQuery] = useState('')
   const [searching, setSearching] = useState(false)
   const [searchError, setSearchError] = useState('')
   const [storageError, setStorageError] = useState(savedResort.error)
@@ -1403,8 +1368,11 @@ function App() {
     const timeout = window.setTimeout(() => {
       setSearching(true)
       setSearchError('')
-      void searchAlpineLocations(query, controller.signal)
-        .then(setLocationOptions)
+      void searchLocations(query, controller.signal)
+        .then((options) => {
+          setLocationOptions(options)
+          setOptionsQuery(query)
+        })
         .catch((searchFailure: unknown) => {
           if (searchFailure instanceof Error && searchFailure.name === 'AbortError') return
           setLocationOptions([])
@@ -1514,12 +1482,23 @@ function App() {
   function chooseResort(location: Resort) {
     const nextUpperElevation = Math.min(4500, Math.round((location.elevation + 1200) / 50) * 50)
     setResort(location)
+    setMapFocusRequest((request) => request + 1)
     setUpperElevation(nextUpperElevation)
     setUpperElevationInput(String(nextUpperElevation))
     setSearchText(formatResortLabel(location))
     setShowSuggestions(false)
     setLocationOptions([])
     setSearchError('')
+  }
+
+  async function chooseOption(option: SearchOption) {
+    setShowSuggestions(false)
+    setSearchError('')
+    try {
+      chooseResort(option.kind === 'place' ? option.resort : await toResort(option.area))
+    } catch (failure) {
+      setSearchError(failure instanceof Error ? failure.message : 'This ski area could not be opened.')
+    }
   }
 
   async function openSkiAreaForecast(area: SkiArea) {
@@ -1540,24 +1519,34 @@ function App() {
     setUpperElevationInput(String(nextElevation))
   }
 
-  function handleLocationSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleLocationSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const query = searchText.trim().toLocaleLowerCase()
-    const match = locationOptions.find((option) =>
-      formatResortLabel(option).toLocaleLowerCase() === query ||
-      option.name.toLocaleLowerCase() === query,
-    ) ?? locationOptions[0]
-    if (match) {
-      chooseResort(match)
+    const query = searchText.trim()
+    if (query.toLocaleLowerCase() === formatResortLabel(resort).toLocaleLowerCase()) {
+      setSearchError('')
+      setShowSuggestions(false)
+      setMapFocusRequest((request) => request + 1)
       return
     }
-    if (!searching) {
-      setSearchError('No matching location found in the Alps. Try a nearby town or resort name.')
+    try {
+      // Pressing Enter right after typing comes before the suggestions are there.
+      const options = optionsQuery === query
+        ? locationOptions
+        : await searchLocations(query, AbortSignal.timeout(8_000))
+      if (options.length > 0) await chooseOption(options[0])
+      else setSearchError('No matching location found in the Alps. Try a nearby town or resort name.')
+    } catch {
+      setSearchError('Location search is unavailable right now. Please try again.')
     }
   }
 
   function selectMainTab(tab: MainTab) {
     setActiveTab(tab)
+    try {
+      window.sessionStorage.setItem(mainTabStorageKey, tab)
+    } catch {
+      // Storage is blocked: a refresh then opens the forecast.
+    }
     if (tab === 'map') setMapOpened(true)
   }
 
@@ -1682,7 +1671,7 @@ function App() {
       </div>
 
       <section className="resort-bar" aria-label="Ski resort search">
-        <form className="resort-search" onSubmit={handleLocationSubmit}>
+        <form className="resort-search" onSubmit={(event) => void handleLocationSubmit(event)}>
           <label className="resort-search-label" htmlFor="resort-search">
             <span className="resort-pin" aria-hidden="true">⌖</span>
             <span className="resort-search-field">
@@ -1709,7 +1698,7 @@ function App() {
               />
             </span>
           </label>
-          <button type="submit" className="location-search-button" disabled={searching || searchText.trim().length < 2}>
+          <button type="submit" className="location-search-button" disabled={searchText.trim().length < 2}>
             {searching ? 'Searching…' : 'Find'}
           </button>
           {showSuggestions && searchText.trim() !== formatResortLabel(resort) && (
@@ -1718,18 +1707,25 @@ function App() {
               {!searching && locationOptions.length === 0 && searchText.trim().length >= 2 && !searchError && (
                 <p className="suggestion-status">No Alpine locations found. Try a resort or nearby town.</p>
               )}
-              {locationOptions.slice(0, 8).map((location) => (
+              {locationOptions.map((option) => (
                 <button
                   type="button"
                   role="option"
-                  aria-selected={location.id === resort.id}
-                  key={location.id}
+                  aria-selected={option.kind === 'place' && option.id === resort.id}
+                  key={option.id}
                   onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => chooseResort(location)}
+                  onClick={() => void chooseOption(option)}
                 >
-                  <span>{location.name}</span>
-                  <small>{[location.admin1, location.country].filter(Boolean).join(', ')}</small>
-                  <small>{Math.round(location.elevation).toLocaleString()} m</small>
+                  <span>{option.name}</span>
+                  <small>
+                    {option.kind === 'area'
+                      ? 'Whole ski area'
+                      : [option.resort.admin1, option.resort.country, option.skiArea && `skiing: ${option.skiArea}`]
+                          .filter(Boolean).join(' · ')}
+                  </small>
+                  <small>
+                    {option.kind === 'area' ? 'Ski area' : `${Math.round(option.resort.elevation).toLocaleString()} m`}
+                  </small>
                 </button>
               ))}
             </div>
@@ -1914,6 +1910,7 @@ function App() {
               latitude={resort.latitude}
               longitude={resort.longitude}
               resortName={resort.name}
+              focusRequest={mapFocusRequest}
               onSelectArea={openSkiAreaForecast}
             />
           </Suspense>
