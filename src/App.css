@@ -229,6 +229,7 @@
 }
 
 .map-overview-button,
+.map-back-button,
 .ski-area-popup button {
   padding: 7px 10px;
   border: 0;
@@ -238,6 +239,11 @@
   font: inherit;
   font-weight: 650;
   cursor: pointer;
+}
+
+.map-back-button {
+  background: #b45f06;
+  overflow-wrap: anywhere;
 }
 
 .ski-area-popup {
@@ -251,6 +257,54 @@
 .ski-area-popup button:disabled {
   opacity: 0.6;
   cursor: wait;
+}
+
+.map-save-area {
+  display: grid;
+  gap: 5px;
+}
+
+.map-save-area small {
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.map-save-area progress {
+  width: 100%;
+  accent-color: #486b55;
+}
+
+.map-save-area button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #2d5f8a;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.map-save-area .map-save-button {
+  min-height: 40px;
+  padding: 7px 10px;
+  border: 1px solid #486b55;
+  border-radius: 6px;
+  background: #fff;
+  color: #31483b;
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.map-save-button small {
+  display: block;
+  font-weight: 450;
+}
+
+.map-overlay-controls label small {
+  display: block;
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 450;
 }
 
 .map-overlay-controls input {
@@ -307,6 +361,15 @@
   color: #343a35;
 }
 
+.piste-ungraded {
+  color: #c98432;
+}
+
+.piste-freeride {
+  border-top-style: dashed;
+  color: #e0368c;
+}
+
 .lift-line {
   border-top-style: dashed;
   color: #813b9b;
@@ -343,7 +406,7 @@
 }
 
 .map-hint {
-  bottom: 12px;
+  bottom: 38px;
   left: 12px;
   max-width: calc(100% - 190px);
   margin: 0;
@@ -1582,7 +1645,7 @@
   }
 
   .map-hint {
-    bottom: 8px;
+    bottom: 38px;
     left: 8px;
     max-width: calc(100% - 190px);
     text-align: center;
@@ -1785,6 +1848,7 @@
   }
 
   .map-overview-button,
+  .map-back-button,
   .map-layers-toggle,
   .ski-area-popup button {
     min-height: 40px;
@@ -1823,30 +1887,28 @@
 .map-load-indicator {
   position: absolute;
   z-index: 2;
-  top: 14px;
-  left: 50%;
+  bottom: 10px;
+  left: 12px;
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 7px 12px 7px 8px;
-  transform: translateX(-50%);
+  gap: 5px;
+  padding: 3px 8px 3px 4px;
   border-radius: 99px;
-  background: rgb(255 255 255 / 96%);
-  box-shadow: 0 2px 8px rgb(38 53 42 / 18%);
-  color: var(--ink);
-  font-size: 11px;
-  font-weight: 650;
+  background: rgb(255 255 255 / 75%);
+  color: #4d594f;
+  font-size: 10px;
+  font-weight: 500;
   white-space: nowrap;
 }
 
 .map-load-indicator i {
   display: grid;
-  width: 16px;
-  height: 16px;
+  width: 12px;
+  height: 12px;
   place-items: center;
   border-radius: 50%;
   color: #fff;
-  font-size: 10px;
+  font-size: 8px;
   font-style: normal;
 }
 
@@ -1858,6 +1920,12 @@
 
 .map-load-indicator.ready i {
   background: #27864b;
+}
+
+.map-load-indicator.failed {
+  background: #fff;
+  color: #a03a29;
+  font-weight: 650;
 }
 
 .map-load-indicator.failed i {
@@ -1872,9 +1940,9 @@
 
 @media (max-width: 700px) {
   .map-load-indicator {
-    top: auto;
-    bottom: 52px;
-    font-size: 12px;
+    bottom: 44px;
+    left: 8px;
+    font-size: 11px;
   }
 }
 
@@ -1883,4 +1951,359 @@
   height: 7px;
   border: 1px solid #287cc2;
   background: rgb(40 124 194 / 20%);
+}
+
+.route-open-button,
+.route-options button {
+  border: 0;
+  border-radius: 7px;
+  background: #b65f00;
+  color: #fff;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.route-open-button {
+  position: absolute;
+  z-index: 2;
+  top: 118px;
+  right: 8px;
+  min-height: 38px;
+  padding: 8px 13px;
+  box-shadow: 0 2px 8px rgb(38 53 42 / 25%);
+  font-size: 12px;
+}
+
+.route-panel {
+  position: absolute;
+  z-index: 4;
+  top: 14px;
+  right: 52px;
+  display: flex;
+  flex-direction: column;
+  width: 260px;
+  max-height: calc(100% - 60px);
+  gap: 8px;
+  padding: 12px;
+  border-radius: 10px;
+  background: rgb(250 251 248 / 98%);
+  box-shadow: 0 2px 12px rgb(38 53 42 / 22%);
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.route-panel > * {
+  flex-shrink: 0;
+}
+
+.route-panel header,
+.route-options {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.route-close {
+  width: 32px;
+  height: 32px;
+  margin: -6px -6px -6px 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 20px;
+  cursor: pointer;
+}
+
+.route-stop {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 9px;
+  border: 1px solid #d9ded7;
+  border-radius: 7px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.route-stop.picking {
+  border-color: #b65f00;
+  box-shadow: 0 0 0 1px #b65f00;
+}
+
+.route-stop small,
+.route-steps small {
+  display: block;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.route-marker {
+  display: grid;
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  border-radius: 50%;
+  background: #27864b;
+  color: #fff;
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 700;
+}
+
+.route-marker.end {
+  background: #b65f00;
+}
+
+.route-options button {
+  min-height: 32px;
+  padding: 6px 10px;
+}
+
+.route-options button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.route-options label {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 5px;
+}
+
+.route-options select {
+  min-width: 0;
+  min-height: 32px;
+  border: 1px solid #d9ded7;
+  border-radius: 6px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+}
+
+.route-message,
+.route-summary,
+.route-note {
+  margin: 0;
+  line-height: 1.4;
+}
+
+.route-message {
+  color: #8b3f32;
+}
+
+.route-note {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.route-steps {
+  flex: 0 1 auto;
+  min-height: 60px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  border-top: 1px solid #e3e7e1;
+  list-style: none;
+}
+
+.route-steps button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 2px;
+  border: 0;
+  border-bottom: 1px solid #eef0ec;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.route-step-line {
+  flex: 0 0 18px;
+  border-top: 4px solid #c98432;
+}
+
+.route-step-line.novice {
+  border-color: #27864b;
+}
+
+.route-step-line.easy {
+  border-color: #287cc2;
+}
+
+.route-step-line.intermediate {
+  border-color: #d94b43;
+}
+
+.route-step-line.expert {
+  border-color: #343a35;
+}
+
+.route-step-line.freeride {
+  border-top: 3px dashed #e0368c;
+}
+
+.route-step-line.lift {
+  border-top: 3px dashed #813b9b;
+}
+
+.route-step-line.walk {
+  border-top: 3px dotted #7a837b;
+}
+
+@media (max-width: 700px) {
+  .route-open-button {
+    min-height: 44px;
+  }
+
+  .route-panel {
+    top: auto;
+    right: 8px;
+    bottom: 44px;
+    left: 8px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    width: auto;
+    max-height: 48%;
+    overflow-y: auto;
+  }
+
+  .route-panel > :not(.route-stop) {
+    grid-column: 1 / -1;
+  }
+
+  .route-stop {
+    min-width: 0;
+  }
+
+  .route-steps {
+    overflow-y: visible;
+  }
+
+  .route-options button,
+  .route-options select {
+    min-height: 40px;
+  }
+
+  .route-options select {
+    font-size: 16px;
+  }
+
+  /* The panel needs the bottom of the map, so show the indicator above it. */
+  .planning .map-overlay-controls {
+    display: none;
+  }
+
+  .planning .map-load-indicator {
+    top: 12px;
+    bottom: auto;
+  }
+}
+
+/* On the Map tab everything above the map shares one slim row. */
+.app-shell.map-mode {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  grid-template-rows: repeat(4, auto) minmax(260px, 1fr);
+  column-gap: 14px;
+  align-items: center;
+}
+
+.map-mode > * {
+  grid-column: 1 / -1;
+}
+
+.map-mode .topbar {
+  display: contents;
+}
+
+.map-mode .topbar-note,
+.map-mode .resort-pin {
+  display: none;
+}
+
+.map-mode .brand,
+.map-mode .main-tabs,
+.map-mode .resort-bar,
+.map-mode .topbar-actions {
+  grid-row: 1;
+  margin: 8px 0;
+}
+
+.map-mode .brand {
+  grid-column: 1;
+}
+
+.map-mode .main-tabs {
+  grid-column: 2;
+  padding: 3px;
+}
+
+.map-mode .main-tabs button {
+  min-width: 78px;
+  padding: 6px 12px;
+}
+
+.map-mode .resort-bar {
+  grid-column: 3;
+  min-width: 0;
+  padding: 3px 4px 3px 12px;
+}
+
+.map-mode .select-caption {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.map-mode .topbar-actions {
+  grid-column: 4;
+}
+
+.map-mode .map-panel {
+  grid-row: 5;
+  align-self: stretch;
+}
+
+@media (max-width: 800px) {
+  .app-shell.map-mode {
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: 8px;
+  }
+
+  /* Still available on the Forecast tab. */
+  .map-mode .brand,
+  .map-mode .topbar-actions {
+    display: none;
+  }
+
+  .map-mode .main-tabs {
+    grid-column: 1;
+  }
+
+  .map-mode .main-tabs button {
+    min-width: 0;
+    min-height: 38px;
+    padding: 6px 10px;
+  }
+
+  .map-mode .resort-bar {
+    grid-column: 2;
+  }
+
+  .map-mode .location-search-button {
+    min-height: 38px;
+  }
 }

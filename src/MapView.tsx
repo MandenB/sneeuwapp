@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
-import { addProtocol, Map as MapLibreMap, Marker, NavigationControl, Popup, setWorkerUrl } from 'maplibre-gl'
+import { LngLat, Map as MapLibreMap, Marker, NavigationControl, Popup, setWorkerUrl } from 'maplibre-gl'
 import type { ExpressionSpecification, GeoJSONSource } from 'maplibre-gl'
 import type { Feature, FeatureCollection, Polygon } from 'geojson'
-import { Protocol } from 'pmtiles'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import 'maplibre-gl/dist/maplibre-gl.css'
+import RoutePlanner from './RoutePlanner.tsx'
+import SaveArea from './SaveArea.tsx'
+import { terrainMaxZoom, terrainTiles } from './offlineArea.ts'
+import { skiRunsMaxZoom, skiRunsMinZoom, skiRunsTiles } from './skiRuns.ts'
 
 setWorkerUrl(workerUrl)
-addProtocol('pmtiles', new Protocol().tile)
 
 export type SkiArea = {
   name: string
@@ -21,6 +23,8 @@ type MapViewProps = {
   latitude: number
   longitude: number
   resortName: string
+  /** Goes up each time the map should fly back to the resort. */
+  focusRequest: number
 }
 
 type SlopeFeatureProperties = {
@@ -34,8 +38,8 @@ type SlopeFeatureCollection = FeatureCollection<Polygon, SlopeFeatureProperties>
 
 const emptySlopeFeatures: SlopeFeatureCollection = { type: 'FeatureCollection', features: [] }
 const skiAreasUrl = `${import.meta.env.BASE_URL}data/ski-areas.geojson`
-const skiLinesUrl = `pmtiles://${new URL(`${import.meta.env.BASE_URL}data/ski-lines.pmtiles`, window.location.href)}`
 const skiLinesMinZoom = 8
+const freerideColor = '#e0368c'
 const pisteColor: ExpressionSpecification = [
   'match',
   ['get', 'difficulty'],
@@ -43,11 +47,68 @@ const pisteColor: ExpressionSpecification = [
   'easy', '#287cc2',
   'intermediate', '#d94b43',
   'expert', '#343a35',
-  'freeride', '#8e5ca2',
+  'freeride', freerideColor,
   '#c98432',
 ]
 const skiAreaLayerIds = ['ski-area-dots', 'ski-area-names']
 const alpsBounds: [[number, number], [number, number]] = [[5, 43.7], [16.2, 48.1]]
+const dataSaverStorageKey = 'alpine-report-data-saver'
+const maxTerrainPitch = 85
+
+/** On by default on phones, until someone chooses for themselves. */
+function loadDataSaver(): boolean {
+  try {
+    const saved = window.localStorage.getItem(dataSaverStorageKey)
+    if (saved) return saved === 'on'
+  } catch {
+    // Storage is blocked: use the default.
+  }
+  const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection
+  return connection?.saveData === true || window.matchMedia('(max-width: 700px)').matches
+}
+
+/** The elevation tiles are by far the largest part of the map's downloads. */
+function addTerrain(map: MapLibreMap) {
+  map.addSource('terrain', {
+    type: 'raster-dem',
+    tiles: [terrainTiles],
+    maxzoom: terrainMaxZoom,
+    tileSize: 512,
+    encoding: 'terrarium',
+    attribution: '<a href="https://mapterhorn.com/attribution" target="_blank" rel="noreferrer">Mapterhorn terrain data sources</a>',
+  })
+  map.addLayer({
+    id: 'terrain-hillshade',
+    type: 'hillshade',
+    source: 'terrain',
+    paint: {
+      'hillshade-accent-color': '#98a99b',
+      'hillshade-exaggeration': 0.3,
+      'hillshade-highlight-color': '#dce6dc',
+      'hillshade-illumination-direction': 315,
+      'hillshade-shadow-color': '#718174',
+    },
+  }, 'waterway')
+  map.setTerrain({ source: 'terrain', exaggeration: 1 })
+  map.setMaxPitch(maxTerrainPitch)
+}
+
+function removeTerrain(map: MapLibreMap) {
+  map.setTerrain(null)
+  map.removeLayer('terrain-hillshade')
+  map.removeSource('terrain')
+  map.setMaxPitch(0)
+}
+
+function flyToResort(map: MapLibreMap | null, latitude: number, longitude: number) {
+  map?.flyTo({
+    center: [longitude, latitude],
+    zoom: 11,
+    ...(map.getMaxPitch() > 0 ? { pitch: 60, bearing: 20 } : { bearing: 0 }),
+    duration: 1200,
+  })
+}
+
 function getGeoJSONSource(map: MapLibreMap, id: string): GeoJSONSource | null {
   const source = map.getSource(id)
   return source?.type === 'geojson' ? source as GeoJSONSource : null
@@ -137,8 +198,11 @@ function createSlopeFeatures(map: MapLibreMap): SlopeFeatureCollection {
   return { type: 'FeatureCollection', features }
 }
 
-function MapView({ active, latitude, longitude, resortName, onSelectArea }: MapViewProps) {
+function MapView({ active, latitude, longitude, resortName, focusRequest, onSelectArea }: MapViewProps) {
   const onSelectAreaRef = useRef(onSelectArea)
+  const planningRef = useRef(false)
+  const [planning, setPlanning] = useState(false)
+  const [loadedMap, setLoadedMap] = useState<MapLibreMap | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
   const markerRef = useRef<Marker | null>(null)
@@ -152,6 +216,9 @@ function MapView({ active, latitude, longitude, resortName, onSelectArea }: MapV
   const [layersOpen, setLayersOpen] = useState(false)
   const [slopeVisible, setSlopeVisible] = useState(false)
   const [zoomedOut, setZoomedOut] = useState(false)
+  const [dataSaver, setDataSaver] = useState(loadDataSaver)
+  const initialDataSaverRef = useRef(dataSaver)
+  const [awayFromResort, setAwayFromResort] = useState(false)
   const [slopeStatus, setSlopeStatus] = useState('')
 
   useEffect(() => {
@@ -166,9 +233,9 @@ function MapView({ active, latitude, longitude, resortName, onSelectArea }: MapV
       style: 'https://tiles.openfreemap.org/styles/positron',
       center: [initialCenterRef.current.longitude, initialCenterRef.current.latitude],
       zoom: 11,
-      pitch: 60,
-      bearing: 20,
-      maxPitch: 85,
+      pitch: initialDataSaverRef.current ? 0 : 60,
+      bearing: initialDataSaverRef.current ? 0 : 20,
+      maxPitch: initialDataSaverRef.current ? 0 : maxTerrainPitch,
       maxZoom: 17,
       attributionControl: { compact: false },
     })
@@ -199,30 +266,13 @@ function MapView({ active, latitude, longitude, resortName, onSelectArea }: MapV
       roadOpacities.forEach(([layerId, opacity]) => {
         if (map.getLayer(layerId)) map.setPaintProperty(layerId, 'line-opacity', opacity)
       })
-      map.addSource('terrain', {
-        type: 'raster-dem',
-        tiles: ['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'],
-        tileSize: 512,
-        encoding: 'terrarium',
-        attribution: '<a href="https://mapterhorn.com/attribution" target="_blank" rel="noreferrer">Mapterhorn terrain data sources</a>',
-      })
-      map.addLayer({
-        id: 'terrain-hillshade',
-        type: 'hillshade',
-        source: 'terrain',
-        paint: {
-          'hillshade-accent-color': '#98a99b',
-          'hillshade-exaggeration': 0.3,
-          'hillshade-highlight-color': '#dce6dc',
-          'hillshade-illumination-direction': 315,
-          'hillshade-shadow-color': '#718174',
-        },
-      }, 'waterway')
-      map.setTerrain({ source: 'terrain', exaggeration: 1 })
+      if (!initialDataSaverRef.current) addTerrain(map)
 
       map.addSource('ski-overlays', {
         type: 'vector',
-        url: skiLinesUrl,
+        tiles: [skiRunsTiles],
+        minzoom: skiRunsMinZoom,
+        maxzoom: skiRunsMaxZoom,
         attribution: '© OpenStreetMap contributors',
       })
       map.addSource('slope-angle-data', {
@@ -272,11 +322,24 @@ function MapView({ active, latitude, longitude, resortName, onSelectArea }: MapV
         type: 'line',
         source: 'ski-overlays',
         'source-layer': 'lines',
-        filter: ['==', ['get', 'kind'], 'piste'],
+        filter: ['all', ['==', ['get', 'kind'], 'piste'], ['!=', ['get', 'difficulty'], 'freeride']],
         layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' },
         paint: {
           'line-color': pisteColor,
           'line-width': ['interpolate', ['linear'], ['zoom'], 8, 0.8, 11, 2, 13, 3.5],
+        },
+      }, firstSymbolLayerId)
+      map.addLayer({
+        id: 'ski-freeride',
+        type: 'line',
+        source: 'ski-overlays',
+        'source-layer': 'lines',
+        filter: ['all', ['==', ['get', 'kind'], 'piste'], ['==', ['get', 'difficulty'], 'freeride']],
+        layout: { visibility: 'none', 'line-join': 'round' },
+        paint: {
+          'line-color': freerideColor,
+          'line-width': ['interpolate', ['linear'], ['zoom'], 8, 0.8, 11, 1.6, 13, 2.8],
+          'line-dasharray': [1.5, 1],
         },
       }, firstSymbolLayerId)
       map.addLayer({
@@ -387,6 +450,7 @@ function MapView({ active, latitude, longitude, resortName, onSelectArea }: MapV
     })
 
     map.on('click', (event) => {
+      if (planningRef.current) return
       const layers = skiAreaLayerIds.filter((layerId) => map.getLayer(layerId))
       if (layers.length === 0) return
       // The dots are small when zoomed out, so also accept taps close to one.
@@ -433,7 +497,10 @@ function MapView({ active, latitude, longitude, resortName, onSelectArea }: MapV
       .addTo(map)
     markerRef.current.getElement().setAttribute('aria-label', `Selected location: ${initialResortNameRef.current}`)
     markerRef.current.getElement().setAttribute('title', initialResortNameRef.current)
-    map.once('load', () => setMapLoaded(true))
+    map.once('load', () => {
+      setMapLoaded(true)
+      setLoadedMap(map)
+    })
     let tilesFailed = false
     map.on('movestart', () => {
       tilesFailed = false
@@ -452,6 +519,7 @@ function MapView({ active, latitude, longitude, resortName, onSelectArea }: MapV
     mapRef.current = map
 
     return () => {
+      setLoadedMap(null)
       map.remove()
       mapRef.current = null
       markerRef.current = null
@@ -460,9 +528,22 @@ function MapView({ active, latitude, longitude, resortName, onSelectArea }: MapV
 
   useEffect(() => {
     const map = mapRef.current
+    if (!map || !mapLoaded || dataSaver === !map.getSource('terrain')) return
+
+    if (dataSaver) {
+      removeTerrain(map)
+      map.easeTo({ bearing: 0, duration: 400 })
+    } else {
+      addTerrain(map)
+      map.easeTo({ pitch: 60, bearing: 20, duration: 800 })
+    }
+  }, [dataSaver, mapLoaded])
+
+  useEffect(() => {
+    const map = mapRef.current
     if (!map || !mapLoaded) return
 
-    const layerIds = ['ski-piste-areas', 'ski-piste-area-edges', 'ski-pistes', 'ski-lifts', 'ski-piste-names', 'ski-lift-names']
+    const layerIds = ['ski-piste-areas', 'ski-piste-area-edges', 'ski-pistes', 'ski-freeride', 'ski-lifts', 'ski-piste-names', 'ski-lift-names']
     layerIds.forEach((layerId) => {
       if (map.getLayer(layerId)) {
         map.setLayoutProperty(layerId, 'visibility', pistesVisible ? 'visible' : 'none')
@@ -551,12 +632,36 @@ function MapView({ active, latitude, longitude, resortName, onSelectArea }: MapV
   }, [active])
 
   useEffect(() => {
-    const map = mapRef.current
-    map?.flyTo({ center: [longitude, latitude], zoom: Math.max(map.getZoom(), 11), duration: 900 })
+    flyToResort(mapRef.current, latitude, longitude)
     markerRef.current?.setLngLat([longitude, latitude])
     markerRef.current?.getElement().setAttribute('aria-label', `Selected location: ${resortName}`)
     markerRef.current?.getElement().setAttribute('title', resortName)
-  }, [latitude, longitude, resortName])
+  }, [latitude, longitude, resortName, focusRequest])
+
+  useEffect(() => {
+    if (!loadedMap) return
+    const checkDistance = () => {
+      const { clientWidth, clientHeight } = loadedMap.getContainer()
+      const metersPerPixel = 78271.5 * Math.cos(latitude * Math.PI / 180) / 2 ** loadedMap.getZoom()
+      const pixelsAway = loadedMap.getCenter().distanceTo(new LngLat(longitude, latitude)) / metersPerPixel
+      setAwayFromResort(loadedMap.getZoom() < 10 || pixelsAway > Math.min(clientWidth, clientHeight) * 0.4)
+    }
+    checkDistance()
+    loadedMap.on('moveend', checkDistance)
+    return () => {
+      loadedMap.off('moveend', checkDistance)
+    }
+  }, [loadedMap, latitude, longitude])
+
+  function changeDataSaver(on: boolean) {
+    setDataSaver(on)
+    if (on) setSlopeVisible(false)
+    try {
+      window.localStorage.setItem(dataSaverStorageKey, on ? 'on' : 'off')
+    } catch {
+      // Storage is blocked: the choice then only lasts until the page is closed.
+    }
+  }
 
   const loadState: LoadState = slopeLoading ? 'loading' : tilesState
   const loadLabel = loadState === 'loading'
@@ -566,7 +671,7 @@ function MapView({ active, latitude, longitude, resortName, onSelectArea }: MapV
       : pistesVisible && zoomedOut ? 'All loaded · zoom in for runs' : 'Everything loaded'
 
   return (
-    <div className="map-view">
+    <div className={`map-view${planning ? ' planning' : ''}`}>
       <div className={`map-load-indicator ${loadState}`}>
         <i aria-hidden="true">{loadState === 'ready' ? '✓' : loadState === 'failed' ? '!' : ''}</i>
         <span role="status">{loadLabel}</span>
@@ -575,7 +680,7 @@ function MapView({ active, latitude, longitude, resortName, onSelectArea }: MapV
         ref={containerRef}
         className="map-canvas"
         role="region"
-        aria-label={`Interactive 3D terrain map around ${resortName}`}
+        aria-label={`Interactive map around ${resortName}`}
       />
       <div className="map-overlay-controls" role="group" aria-label="Map overlays">
         <button
@@ -585,6 +690,32 @@ function MapView({ active, latitude, longitude, resortName, onSelectArea }: MapV
         >
           Show all ski areas
         </button>
+        {awayFromResort && (
+          <button
+            type="button"
+            className="map-back-button"
+            onClick={() => flyToResort(mapRef.current, latitude, longitude)}
+          >
+            ← Back to {resortName}
+          </button>
+        )}
+        <label className="map-data-saver">
+          <input
+            type="checkbox"
+            checked={dataSaver}
+            onChange={(event) => changeDataSaver(event.target.checked)}
+          />
+          <span>Data saver<small>Flat map, no 3D mountains</small></span>
+        </label>
+        {loadedMap && (
+          <SaveArea
+            map={loadedMap}
+            latitude={latitude}
+            longitude={longitude}
+            resortName={resortName}
+            onSaved={() => changeDataSaver(false)}
+          />
+        )}
         <button
           type="button"
           className="map-layers-toggle"
@@ -615,6 +746,8 @@ function MapView({ active, latitude, longitude, resortName, onSelectArea }: MapV
               <span><i className="legend-line piste-easy" />Easy</span>
               <span><i className="legend-line piste-intermediate" />Intermediate</span>
               <span><i className="legend-line piste-expert" />Advanced</span>
+              <span><i className="legend-line piste-ungraded" />Not graded</span>
+              <span><i className="legend-line piste-freeride" />Freeride, not groomed</span>
               <span><i className="legend-line lift-line" />Lift</span>
               <span><i className="legend-piste-area" />Mapped piste edges</span>
             </div>
@@ -624,9 +757,10 @@ function MapView({ active, latitude, longitude, resortName, onSelectArea }: MapV
           <input
             type="checkbox"
             checked={slopeVisible}
+            disabled={dataSaver}
             onChange={(event) => setSlopeVisible(event.target.checked)}
           />
-          <span>Slope angle</span>
+          <span>Slope angle{dataSaver && <small>Turn off data saver to use</small>}</span>
         </label>
         {slopeVisible && (
           <>
@@ -642,10 +776,19 @@ function MapView({ active, latitude, longitude, resortName, onSelectArea }: MapV
         )}
         </div>
       </div>
+      {loadedMap && (
+        <RoutePlanner
+          map={loadedMap}
+          onOpenChange={(open) => {
+            planningRef.current = open
+            setPlanning(open)
+          }}
+        />
+      )}
       <div className="map-location-chip">{resortName}</div>
-      {!mapLoaded && !mapError && <div className="map-status" role="status">Loading 3D terrain…</div>}
+      {!mapLoaded && !mapError && <div className="map-status" role="status">{dataSaver ? 'Loading map…' : 'Loading 3D terrain…'}</div>}
       {mapError && <div className="map-error" role="alert">{mapError}</div>}
-      <p className="map-hint">Drag to pan · Right-drag to rotate and tilt · Scroll to zoom</p>
+      <p className="map-hint">Drag to pan · Right-drag to rotate{dataSaver ? '' : ' and tilt'} · Scroll to zoom</p>
     </div>
   )
 }
