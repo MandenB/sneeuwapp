@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { LngLat, Map as MapLibreMap, Marker, NavigationControl, Popup, setWorkerUrl } from 'maplibre-gl'
-import type { ExpressionSpecification, GeoJSONSource } from 'maplibre-gl'
+import type { ExpressionSpecification, GeoJSONSource, VectorTileSource } from 'maplibre-gl'
 import type { Feature, FeatureCollection, Polygon } from 'geojson'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import RoutePlanner from './RoutePlanner.tsx'
 import SaveArea from './SaveArea.tsx'
-import { terrainMaxZoom, terrainTiles } from './offlineArea.ts'
+import { isInSavedArea, loadSavedAreas, readSavedAreas, terrainMaxZoom, terrainTiles } from './offlineArea.ts'
 import { skiRunsMaxZoom, skiRunsMinZoom, skiRunsTiles } from './skiRuns.ts'
 
 setWorkerUrl(workerUrl)
@@ -52,7 +52,11 @@ const pisteColor: ExpressionSpecification = [
 ]
 const skiAreaLayerIds = ['ski-area-dots', 'ski-area-names']
 const alpsBounds: [[number, number], [number, number]] = [[5, 43.7], [16.2, 48.1]]
-const dataSaverStorageKey = 'alpine-report-data-saver'
+const dataSaverStorageKey = 'alpine-report-save-data'
+const minAreaZoom = 9
+const firstRetryMs = 5_000
+const maxRetryMs = 60_000
+const stuckMs = 12_000
 const maxTerrainPitch = 85
 
 /** On by default on phones, until someone chooses for themselves. */
@@ -94,6 +98,7 @@ function addTerrain(map: MapLibreMap) {
 }
 
 function removeTerrain(map: MapLibreMap) {
+  if (!map.getSource('terrain')) return
   map.setTerrain(null)
   map.removeLayer('terrain-hillshade')
   map.removeSource('terrain')
@@ -214,12 +219,25 @@ function MapView({ active, latitude, longitude, resortName, focusRequest, onSele
   const [tilesState, setTilesState] = useState<LoadState>('loading')
   const [slopeLoading, setSlopeLoading] = useState(false)
   const [layersOpen, setLayersOpen] = useState(false)
-  const [slopeVisible, setSlopeVisible] = useState(false)
+  const [slopeWanted, setSlopeWanted] = useState(false)
   const [zoomedOut, setZoomedOut] = useState(false)
   const [dataSaver, setDataSaver] = useState(loadDataSaver)
-  const initialDataSaverRef = useRef(dataSaver)
+  const [savedAreas, setSavedAreas] = useState(readSavedAreas)
+  const [inSavedArea, setInSavedArea] = useState(() => isInSavedArea(savedAreas, latitude, longitude))
+  // Saved areas are in 3D even with the data saver on, because that costs no data there.
+  const flat = dataSaver && !inSavedArea
+  const flatRef = useRef(flat)
+  const goToResortRef = useRef(goToResort)
+  const [mapAttempt, setMapAttempt] = useState(0)
+  const cameraRef = useRef<{ center: [number, number]; zoom: number; pitch: number; bearing: number } | null>(null)
   const [awayFromResort, setAwayFromResort] = useState(false)
   const [slopeStatus, setSlopeStatus] = useState('')
+
+  const slopeVisible = slopeWanted && !flat
+
+  useEffect(() => {
+    goToResortRef.current = goToResort
+  })
 
   useEffect(() => {
     onSelectAreaRef.current = onSelectArea
@@ -228,14 +246,16 @@ function MapView({ active, latitude, longitude, resortName, focusRequest, onSele
   useEffect(() => {
     if (!containerRef.current) return
 
+    const camera = cameraRef.current
+    cameraRef.current = null
     const map = new MapLibreMap({
       container: containerRef.current,
       style: 'https://tiles.openfreemap.org/styles/positron',
-      center: [initialCenterRef.current.longitude, initialCenterRef.current.latitude],
-      zoom: 11,
-      pitch: initialDataSaverRef.current ? 0 : 60,
-      bearing: initialDataSaverRef.current ? 0 : 20,
-      maxPitch: initialDataSaverRef.current ? 0 : maxTerrainPitch,
+      center: camera?.center ?? [initialCenterRef.current.longitude, initialCenterRef.current.latitude],
+      zoom: camera?.zoom ?? 11,
+      pitch: flatRef.current ? 0 : camera?.pitch ?? 60,
+      bearing: flatRef.current ? 0 : camera?.bearing ?? 20,
+      maxPitch: flatRef.current ? 0 : maxTerrainPitch,
       maxZoom: 17,
       attributionControl: { compact: false },
     })
@@ -266,7 +286,7 @@ function MapView({ active, latitude, longitude, resortName, focusRequest, onSele
       roadOpacities.forEach(([layerId, opacity]) => {
         if (map.getLayer(layerId)) map.setPaintProperty(layerId, 'line-opacity', opacity)
       })
-      if (!initialDataSaverRef.current) addTerrain(map)
+      if (!flatRef.current) addTerrain(map)
 
       map.addSource('ski-overlays', {
         type: 'vector',
@@ -497,47 +517,119 @@ function MapView({ active, latitude, longitude, resortName, focusRequest, onSele
       .addTo(map)
     markerRef.current.getElement().setAttribute('aria-label', `Selected location: ${initialResortNameRef.current}`)
     markerRef.current.getElement().setAttribute('title', initialResortNameRef.current)
+    let loaded = false
     map.once('load', () => {
+      loaded = true
+      setMapError('')
       setMapLoaded(true)
       setLoadedMap(map)
     })
     let tilesFailed = false
-    map.on('movestart', () => {
+    let retryMs = firstRetryMs
+    let retryTimer: number | undefined
+    // The map never asks again for a part that failed, so do that here.
+    const retry = () => {
+      window.clearTimeout(retryTimer)
+      if (!tilesFailed) return
+      if (!loaded || !(map.getSource('openmaptiles') as VectorTileSource | undefined)?.tiles) {
+        setMapAttempt((attempt) => attempt + 1)
+        return
+      }
       tilesFailed = false
-      setMapError('')
       setTilesState('loading')
-    })
+      ;['openmaptiles', 'ski-overlays', 'terrain'].forEach((source) => {
+        if (map.getSource(source)) map.refreshTiles(source)
+      })
+      getGeoJSONSource(map, 'ski-areas')?.setData(skiAreasUrl)
+    }
+    // When a file with letters fails, the map waits for it forever and only a new map helps.
+    let stuckTimer: number | undefined
+    let closed = false
+    const watch = () => {
+      window.clearTimeout(stuckTimer)
+      stuckTimer = window.setTimeout(async () => {
+        const online = await fetch(`${import.meta.env.BASE_URL}manifest.webmanifest`, { method: 'HEAD', cache: 'no-store' })
+          .then((response) => response.ok, () => false)
+        if (closed) return
+        if (!online || map.isMoving() || map.areTilesLoaded()) {
+          watch()
+          return
+        }
+        if (loaded) {
+          const { lng, lat } = map.getCenter()
+          cameraRef.current = { center: [lng, lat], zoom: map.getZoom(), pitch: map.getPitch(), bearing: map.getBearing() }
+        }
+        setMapAttempt((attempt) => attempt + 1)
+      }, stuckMs)
+    }
+    watch()
+    map.on('data', watch)
+    map.on('dataloading', watch)
+    map.on('idle', () => window.clearTimeout(stuckTimer))
+    const retryNow = () => {
+      retryMs = firstRetryMs
+      retry()
+    }
+    window.addEventListener('online', retryNow)
+    map.on('moveend', retryNow)
+    map.on('movestart', () => setTilesState('loading'))
     map.on('dataloading', () => setTilesState('loading'))
     map.on('idle', () => {
       setTilesState(tilesFailed ? 'failed' : 'ready')
+      if (!tilesFailed) retryMs = firstRetryMs
       setZoomedOut(map.getZoom() < skiLinesMinZoom)
     })
     map.on('error', () => {
+      if (!loaded) {
+        setTilesState('failed')
+        setMapError('The map could not be loaded yet. It keeps trying; check your connection.')
+      }
+      if (tilesFailed) return
       tilesFailed = true
-      setMapError('Some map or terrain tiles could not be loaded. Check your connection and try again.')
+      window.clearTimeout(retryTimer)
+      retryTimer = window.setTimeout(retry, retryMs)
+      retryMs = Math.min(retryMs * 2, maxRetryMs)
     })
     mapRef.current = map
 
     return () => {
+      closed = true
+      window.clearTimeout(stuckTimer)
+      window.clearTimeout(retryTimer)
+      window.removeEventListener('online', retryNow)
       setLoadedMap(null)
+      setMapLoaded(false)
       map.remove()
       mapRef.current = null
       markerRef.current = null
     }
-  }, [])
+  }, [mapAttempt])
 
   useEffect(() => {
     const map = mapRef.current
-    if (!map || !mapLoaded || dataSaver === !map.getSource('terrain')) return
+    flatRef.current = flat
+    if (!map || !mapLoaded || flat === !map.getSource('terrain')) return
 
-    if (dataSaver) {
+    const moving = map.isMoving()
+    if (flat) {
       removeTerrain(map)
-      map.easeTo({ bearing: 0, duration: 400 })
+      if (!moving) map.easeTo({ bearing: 0, duration: 400 })
     } else {
       addTerrain(map)
-      map.easeTo({ pitch: 60, bearing: 20, duration: 800 })
+      if (!moving) map.easeTo({ pitch: 60, bearing: 20, duration: 800 })
     }
-  }, [dataSaver, mapLoaded])
+  }, [flat, mapLoaded])
+
+  useEffect(() => {
+    if (!loadedMap) return
+    const update = () => {
+      const { lng, lat } = loadedMap.getCenter()
+      setInSavedArea(loadedMap.getZoom() >= minAreaZoom && isInSavedArea(savedAreas, lat, lng))
+    }
+    update()
+    loadedMap.on('moveend', update)
+    return () => { loadedMap.off('moveend', update) }
+  }, [loadedMap, savedAreas])
 
   useEffect(() => {
     const map = mapRef.current
@@ -632,7 +724,9 @@ function MapView({ active, latitude, longitude, resortName, focusRequest, onSele
   }, [active])
 
   useEffect(() => {
-    flyToResort(mapRef.current, latitude, longitude)
+    initialCenterRef.current = { latitude, longitude }
+    initialResortNameRef.current = resortName
+    goToResortRef.current()
     markerRef.current?.setLngLat([longitude, latitude])
     markerRef.current?.getElement().setAttribute('aria-label', `Selected location: ${resortName}`)
     markerRef.current?.getElement().setAttribute('title', resortName)
@@ -653,9 +747,17 @@ function MapView({ active, latitude, longitude, resortName, focusRequest, onSele
     }
   }, [loadedMap, latitude, longitude])
 
+  function goToResort() {
+    // Go flat before leaving, so no 3D is downloaded for a place that will be shown flat.
+    if (loadedMap && dataSaver && !isInSavedArea(savedAreas, latitude, longitude)) {
+      removeTerrain(loadedMap)
+      setInSavedArea(false)
+    }
+    flyToResort(mapRef.current, latitude, longitude)
+  }
+
   function changeDataSaver(on: boolean) {
     setDataSaver(on)
-    if (on) setSlopeVisible(false)
     try {
       window.localStorage.setItem(dataSaverStorageKey, on ? 'on' : 'off')
     } catch {
@@ -667,7 +769,7 @@ function MapView({ active, latitude, longitude, resortName, focusRequest, onSele
   const loadLabel = loadState === 'loading'
     ? slopeLoading ? 'Loading slope angles…' : 'Loading map…'
     : loadState === 'failed'
-      ? 'Part of the map not loaded'
+      ? 'Part of the map not loaded · trying again'
       : pistesVisible && zoomedOut ? 'All loaded · zoom in for runs' : 'Everything loaded'
 
   return (
@@ -686,7 +788,10 @@ function MapView({ active, latitude, longitude, resortName, focusRequest, onSele
         <button
           type="button"
           className="map-overview-button"
-          onClick={() => mapRef.current?.fitBounds(alpsBounds, { pitch: 0, bearing: 0 })}
+          onClick={() => {
+            if (dataSaver && loadedMap) removeTerrain(loadedMap)
+            mapRef.current?.fitBounds(alpsBounds, { pitch: 0, bearing: 0 })
+          }}
         >
           Show all ski areas
         </button>
@@ -694,7 +799,7 @@ function MapView({ active, latitude, longitude, resortName, focusRequest, onSele
           <button
             type="button"
             className="map-back-button"
-            onClick={() => flyToResort(mapRef.current, latitude, longitude)}
+            onClick={goToResort}
           >
             ← Back to {resortName}
           </button>
@@ -705,7 +810,7 @@ function MapView({ active, latitude, longitude, resortName, focusRequest, onSele
             checked={dataSaver}
             onChange={(event) => changeDataSaver(event.target.checked)}
           />
-          <span>Data saver<small>Flat map, no 3D mountains</small></span>
+          <span>Data saver<small>3D only in saved areas</small></span>
         </label>
         {loadedMap && (
           <SaveArea
@@ -713,7 +818,7 @@ function MapView({ active, latitude, longitude, resortName, focusRequest, onSele
             latitude={latitude}
             longitude={longitude}
             resortName={resortName}
-            onSaved={() => changeDataSaver(false)}
+            onAreasChange={() => void loadSavedAreas().then(setSavedAreas)}
           />
         )}
         <button
@@ -757,10 +862,10 @@ function MapView({ active, latitude, longitude, resortName, focusRequest, onSele
           <input
             type="checkbox"
             checked={slopeVisible}
-            disabled={dataSaver}
-            onChange={(event) => setSlopeVisible(event.target.checked)}
+            disabled={flat}
+            onChange={(event) => setSlopeWanted(event.target.checked)}
           />
-          <span>Slope angle{dataSaver && <small>Turn off data saver to use</small>}</span>
+          <span>Slope angle{flat && <small>Only with 3D mountains</small>}</span>
         </label>
         {slopeVisible && (
           <>
@@ -786,9 +891,9 @@ function MapView({ active, latitude, longitude, resortName, focusRequest, onSele
         />
       )}
       <div className="map-location-chip">{resortName}</div>
-      {!mapLoaded && !mapError && <div className="map-status" role="status">{dataSaver ? 'Loading map…' : 'Loading 3D terrain…'}</div>}
+      {!mapLoaded && !mapError && <div className="map-status" role="status">{flat ? 'Loading map…' : 'Loading 3D terrain…'}</div>}
       {mapError && <div className="map-error" role="alert">{mapError}</div>}
-      <p className="map-hint">Drag to pan · Right-drag to rotate{dataSaver ? '' : ' and tilt'} · Scroll to zoom</p>
+      <p className="map-hint">Drag to pan · Right-drag to rotate{flat ? '' : ' and tilt'} · Scroll to zoom</p>
     </div>
   )
 }

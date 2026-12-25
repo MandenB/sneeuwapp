@@ -6,7 +6,7 @@ import type { RouteArea } from './routing.ts'
 type Bounds = RouteArea['bounds']
 export type OfflineArea = { name: string; bounds: Bounds; routeFile?: string }
 /** `absent` counts parts that the map servers do not have, so they are not seen as lost. */
-type SavedArea = { name: string; complete: boolean; absent: number }
+export type SavedArea = { name: string; complete: boolean; absent: number; bounds?: Bounds }
 export type AreaState = { status: 'none' | 'saved' | 'incomplete'; missingMegabytes: number }
 type Tile = [z: number, x: number, y: number]
 
@@ -17,7 +17,8 @@ const baseMinZoom = 5
 const baseMaxZoom = 14
 const horizonMaxZoom = 10
 const minHalfSizeKm = 4
-const parallelDownloads = 6
+const parallelDownloads = 4
+const maxMapWaitMs = 15_000
 // Average download size per tile, measured for Les 3 Vallées.
 const averageKb = { terrain: 175, base: 26, runs: 8, other: 1350 }
 const savedAreasKey = 'alpine-report-saved-areas'
@@ -97,6 +98,8 @@ async function findMissing({ bounds }: OfflineArea) {
 export async function checkArea(area: OfflineArea): Promise<AreaState> {
   const saved = (await loadSavedAreas()).find(({ name }) => name === area.name)
   const { total, kilobytes } = await findMissing(area)
+  // Lists saved by the first version have no bounds yet.
+  if (saved && !saved.bounds) await storeSavedArea({ ...saved, bounds: area.bounds })
   const status = !saved ? 'none' : saved.complete && total <= saved.absent ? 'saved' : 'incomplete'
   return { status, missingMegabytes: Math.max(1, Math.round((kilobytes + (saved ? 0 : averageKb.other)) / 1000)) }
 }
@@ -139,6 +142,20 @@ function listMapFiles(map: MapLibreMap): string[] {
   return files
 }
 
+/** What someone is looking at goes first; saving continues when that is there. */
+async function waitForMap(map: MapLibreMap) {
+  const until = Date.now() + maxMapWaitMs
+  const busy = () => {
+    try {
+      return !map.areTilesLoaded()
+    } catch {
+      // The map was closed in the meantime.
+      return false
+    }
+  }
+  while (busy() && Date.now() < until) await new Promise((resolve) => window.setTimeout(resolve, 250))
+}
+
 /** Downloads everything the map needs for one ski area. Parts that are already saved are skipped. */
 export async function saveArea(map: MapLibreMap, area: OfflineArea, onProgress: (share: number) => void) {
   const baseTemplate = (map.getSource('openmaptiles') as VectorTileSource | undefined)?.tiles?.[0]
@@ -147,7 +164,7 @@ export async function saveArea(map: MapLibreMap, area: OfflineArea, onProgress: 
   await navigator.storage?.persist?.().catch(() => false)
 
   // Noted before the download starts, so it can continue after the page was closed.
-  await storeSavedArea({ name: area.name, complete: false, absent: 0 })
+  await storeSavedArea({ name: area.name, complete: false, absent: 0, bounds: area.bounds })
   const { terrain, base, runs } = listAreaTiles(area.bounds)
   const dataFiles = ['ski-areas.geojson', 'routes/index.json', ...(area.routeFile ? [`routes/${area.routeFile}`] : [])]
   const jobs = [
@@ -165,6 +182,7 @@ export async function saveArea(map: MapLibreMap, area: OfflineArea, onProgress: 
     while (next < jobs.length) {
       const job = jobs[next]
       next += 1
+      await waitForMap(map)
       try {
         await job()
       } catch {
@@ -182,7 +200,7 @@ export async function saveArea(map: MapLibreMap, area: OfflineArea, onProgress: 
     throw error
   }
   const { total } = await findMissing(area)
-  await storeSavedArea({ name: area.name, complete: true, absent: total })
+  await storeSavedArea({ name: area.name, complete: true, absent: total, bounds: area.bounds })
 }
 
 function parseSavedAreas(text: string | null | undefined): SavedArea[] {
@@ -194,14 +212,24 @@ function parseSavedAreas(text: string | null | undefined): SavedArea[] {
   }
 }
 
-/** The list is kept in two places, so losing one of them does not lose the saved map. */
-export async function loadSavedAreas(): Promise<SavedArea[]> {
-  let local: SavedArea[] = []
+/** The saved areas as far as they are known without waiting. */
+export function readSavedAreas(): SavedArea[] {
   try {
-    local = parseSavedAreas(window.localStorage.getItem(savedAreasKey))
+    return parseSavedAreas(window.localStorage.getItem(savedAreasKey))
   } catch {
     // Storage is blocked: the copy next to the map files may still be there.
+    return []
   }
+}
+
+export function isInSavedArea(areas: SavedArea[], latitude: number, longitude: number): boolean {
+  return areas.some(({ complete, bounds }) => complete && bounds !== undefined &&
+    latitude >= bounds.south && latitude <= bounds.north && longitude >= bounds.west && longitude <= bounds.east)
+}
+
+/** The list is kept in two places, so losing one of them does not lose the saved map. */
+export async function loadSavedAreas(): Promise<SavedArea[]> {
+  const local = readSavedAreas()
   if (local.length > 0) return local
   const copy = await caches.match(savedListKey, { cacheName: savedCacheName })
   return parseSavedAreas(await copy?.text())
