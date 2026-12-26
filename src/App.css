@@ -453,10 +453,9 @@
   position: relative;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  min-height: 72px;
+  gap: 20px;
   margin-bottom: 16px;
-  padding: 11px 17px;
+  padding: 8px 10px 8px 16px;
   border: 1px solid var(--line);
   border-radius: 10px;
   background: #fff;
@@ -484,13 +483,14 @@
   font-size: 24px;
 }
 
+/* Read out by screen readers; the field itself is clear enough on screen. */
 .select-caption {
-  display: block;
-  margin-bottom: 3px;
-  color: #969286;
-  font-size: 8px;
-  font-weight: 700;
-  letter-spacing: 1.1px;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .resort-search-field {
@@ -520,13 +520,14 @@
 
 .location-search-button {
   flex: 0 0 auto;
-  padding: 8px 14px;
+  min-height: 36px;
+  padding: 8px 16px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 7px;
   background: #31483b;
   color: white;
   font: inherit;
-  font-size: 10px;
+  font-size: 13px;
   font-weight: 650;
   cursor: pointer;
 }
@@ -594,80 +595,115 @@
   font-size: 10px;
 }
 
-.resort-elevation {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  color: #747368;
-  font-size: 11px;
-}
-
-.resort-elevation span {
-  color: #728d7b;
-  font-size: 9px;
-}
-
 .resort-details {
-  display: grid;
+  display: flex;
   flex: 0 0 auto;
-  gap: 5px;
+  align-items: center;
+  gap: 8px 20px;
+  font-size: 13px;
 }
 
 .webcam-link {
-  width: fit-content;
-  color: #536f5d;
-  font-size: 10px;
-  font-weight: 650;
+  color: #40604c;
+  font-weight: 600;
   text-decoration: none;
+  white-space: nowrap;
 }
 
 .webcam-link:hover {
   text-decoration: underline;
 }
 
-.storage-note {
-  color: #898479;
-  font-size: 9px;
+.upper-elevation-label {
+  color: var(--ink);
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.upper-elevation-label span {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 450;
 }
 
 .storage-error {
   color: #9c3d27;
+  font-size: 12px;
 }
 
 .upper-elevation-control {
-  display: grid;
-  gap: 5px;
+  position: relative;
+  display: flex;
   flex: 0 0 auto;
-  color: #969286;
-  font-size: 8px;
-  font-weight: 700;
-  letter-spacing: 0.8px;
+  align-items: center;
+  gap: 9px;
+  color: #666a60;
+  font-size: 13px;
+  white-space: nowrap;
 }
 
 .upper-elevation-input {
   display: flex;
+  height: 36px;
   align-items: center;
-  gap: 5px;
-  color: #77786f;
-  font-size: 10px;
-  letter-spacing: 0;
+  gap: 4px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: #fbfaf7;
+}
+
+.upper-elevation-input:focus-within {
+  border-color: #698374;
 }
 
 .upper-elevation-input input {
-  width: 70px;
-  padding: 5px 6px;
-  border: 1px solid #e8e5de;
-  border-radius: 5px;
+  width: 38px;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
   color: var(--ink);
   font: inherit;
-  font-size: 11px;
+  font-weight: 650;
+  text-align: right;
 }
 
+/* The allowed range only matters while typing. */
 .upper-elevation-control > small {
-  color: #999388;
-  font-size: 8px;
-  font-weight: 450;
-  letter-spacing: 0;
+  position: absolute;
+  z-index: 3;
+  top: calc(100% + 5px);
+  right: 0;
+  padding: 4px 8px;
+  border-radius: 5px;
+  background: #31483b;
+  color: #fff;
+  font-size: 11px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.upper-elevation-control:focus-within > small {
+  opacity: 1;
+}
+
+@media (max-width: 860px) {
+  .resort-bar {
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 8px 12px;
+  }
+
+  .resort-search {
+    flex: 1 0 100%;
+  }
+
+  .resort-details {
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+  }
 }
 
 .error-message {
@@ -1523,21 +1559,6 @@
     width: min(100% - 32px, 540px);
   }
 
-  .resort-bar {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 9px;
-  }
-
-  .resort-search {
-    width: 100%;
-  }
-
-  .resort-details,
-  .upper-elevation-control {
-    padding-left: 36px;
-  }
-
   .topbar {
     height: 64px;
   }
@@ -1609,14 +1630,7 @@
   }
 
   .resort-bar {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 9px;
-    padding: 10px 13px;
-  }
-
-  .resort-search {
-    width: 100%;
+    padding: 8px 10px 8px 12px;
   }
 
   .resort-search-label {
@@ -1630,10 +1644,6 @@
 
   .location-search-button {
     padding: 7px 10px;
-  }
-
-  .resort-elevation {
-    font-size: 9px;
   }
 
   .map-view {
