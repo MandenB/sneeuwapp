@@ -166,7 +166,7 @@ export async function saveArea(map: MapLibreMap, area: OfflineArea, onProgress: 
   // Noted before the download starts, so it can continue after the page was closed.
   await storeSavedArea({ name: area.name, complete: false, absent: 0, bounds: area.bounds })
   const { terrain, base, runs } = listAreaTiles(area.bounds)
-  const dataFiles = ['ski-areas.geojson', 'routes/index.json', ...(area.routeFile ? [`routes/${area.routeFile}`] : [])]
+  const dataFiles = ['ski-areas.geojson', 'food.geojson', 'routes/index.json', ...(area.routeFile ? [`routes/${area.routeFile}`] : [])]
   const jobs = [
     ...listMapFiles(map).map((url) => () => saveMapFile(url)),
     saveApp,

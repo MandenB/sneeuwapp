@@ -4,6 +4,8 @@ import type { ExpressionSpecification, GeoJSONSource, VectorTileSource } from 'm
 import type { Feature, FeatureCollection, Polygon } from 'geojson'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import 'maplibre-gl/dist/maplibre-gl.css'
+import { findFood, loadFoodVisible, openFoodPopup, reloadFood, showFood, storeFoodVisible } from './foodLayer.ts'
+import MyLocation from './MyLocation.tsx'
 import RoutePlanner from './RoutePlanner.tsx'
 import SaveArea from './SaveArea.tsx'
 import { isInSavedArea, loadSavedAreas, readSavedAreas, terrainMaxZoom, terrainTiles } from './offlineArea.ts'
@@ -59,16 +61,14 @@ const maxRetryMs = 60_000
 const stuckMs = 12_000
 const maxTerrainPitch = 85
 
-/** On by default on phones, until someone chooses for themselves. */
+/** Off until someone turns it on. */
 function loadDataSaver(): boolean {
   try {
-    const saved = window.localStorage.getItem(dataSaverStorageKey)
-    if (saved) return saved === 'on'
+    return window.localStorage.getItem(dataSaverStorageKey) === 'on'
   } catch {
     // Storage is blocked: use the default.
+    return false
   }
-  const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection
-  return connection?.saveData === true || window.matchMedia('(max-width: 700px)').matches
 }
 
 /** The elevation tiles are by far the largest part of the map's downloads. */
@@ -216,6 +216,7 @@ function MapView({ active, latitude, longitude, resortName, focusRequest, onSele
   const [mapLoaded, setMapLoaded] = useState(false)
   const [mapError, setMapError] = useState('')
   const [pistesVisible, setPistesVisible] = useState(true)
+  const [foodVisible, setFoodVisible] = useState(loadFoodVisible)
   const [tilesState, setTilesState] = useState<LoadState>('loading')
   const [slopeLoading, setSlopeLoading] = useState(false)
   const [layersOpen, setLayersOpen] = useState(false)
@@ -471,6 +472,11 @@ function MapView({ active, latitude, longitude, resortName, focusRequest, onSele
 
     map.on('click', (event) => {
       if (planningRef.current) return
+      const food = findFood(map, event.point)
+      if (food) {
+        openFoodPopup(map, food)
+        return
+      }
       const layers = skiAreaLayerIds.filter((layerId) => map.getLayer(layerId))
       if (layers.length === 0) return
       // The dots are small when zoomed out, so also accept taps close to one.
@@ -541,6 +547,7 @@ function MapView({ active, latitude, longitude, resortName, focusRequest, onSele
         if (map.getSource(source)) map.refreshTiles(source)
       })
       getGeoJSONSource(map, 'ski-areas')?.setData(skiAreasUrl)
+      reloadFood(map)
     }
     // When a file with letters fails, the map waits for it forever and only a new map helps.
     let stuckTimer: number | undefined
@@ -642,6 +649,10 @@ function MapView({ active, latitude, longitude, resortName, focusRequest, onSele
       }
     })
   }, [mapLoaded, pistesVisible])
+
+  useEffect(() => {
+    if (loadedMap) showFood(loadedMap, foodVisible)
+  }, [loadedMap, foodVisible])
 
   useEffect(() => {
     const map = mapRef.current
@@ -747,12 +758,15 @@ function MapView({ active, latitude, longitude, resortName, focusRequest, onSele
     }
   }, [loadedMap, latitude, longitude])
 
+  /** Go flat before leaving, so no 3D is downloaded for a place that will be shown flat. */
+  function leaveSavedArea(map: MapLibreMap, toLatitude: number, toLongitude: number) {
+    if (!dataSaver || isInSavedArea(savedAreas, toLatitude, toLongitude)) return
+    removeTerrain(map)
+    setInSavedArea(false)
+  }
+
   function goToResort() {
-    // Go flat before leaving, so no 3D is downloaded for a place that will be shown flat.
-    if (loadedMap && dataSaver && !isInSavedArea(savedAreas, latitude, longitude)) {
-      removeTerrain(loadedMap)
-      setInSavedArea(false)
-    }
+    if (loadedMap) leaveSavedArea(loadedMap, latitude, longitude)
     flyToResort(mapRef.current, latitude, longitude)
   }
 
@@ -861,6 +875,17 @@ function MapView({ active, latitude, longitude, resortName, focusRequest, onSele
         <label>
           <input
             type="checkbox"
+            checked={foodVisible}
+            onChange={(event) => {
+              setFoodVisible(event.target.checked)
+              storeFoodVisible(event.target.checked)
+            }}
+          />
+          <span>Places to eat<small>Shown when zoomed in</small></span>
+        </label>
+        <label>
+          <input
+            type="checkbox"
             checked={slopeVisible}
             disabled={flat}
             onChange={(event) => setSlopeWanted(event.target.checked)}
@@ -881,6 +906,13 @@ function MapView({ active, latitude, longitude, resortName, focusRequest, onSele
         )}
         </div>
       </div>
+      {loadedMap && (
+        <MyLocation
+          map={loadedMap}
+          active={active}
+          onGoTo={(toLatitude, toLongitude) => leaveSavedArea(loadedMap, toLatitude, toLongitude)}
+        />
+      )}
       {loadedMap && (
         <RoutePlanner
           map={loadedMap}

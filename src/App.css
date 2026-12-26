@@ -2019,7 +2019,7 @@
 .route-open-button {
   position: absolute;
   z-index: 2;
-  top: 118px;
+  top: 164px;
   right: 8px;
   min-height: 38px;
   padding: 8px 13px;
@@ -2448,3 +2448,75 @@
 .snow-kind.good::before { background: #5c9a72; }
 .snow-kind.fair::before { background: #e5a84e; }
 .snow-kind.poor::before { background: #c4553f; }
+
+/* Where am I */
+.my-location-button {
+  position: absolute;
+  z-index: 2;
+  top: 116px;
+  right: 13px;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: #fff;
+  box-shadow: 0 0 0 2px rgb(0 0 0 / 10%);
+  color: #333;
+  cursor: pointer;
+}
+
+.my-location-button svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+}
+
+.my-location-button .middle {
+  fill: currentColor;
+  stroke: none;
+}
+
+.my-location-button.on,
+.my-location-button.searching {
+  color: #1a73e8;
+}
+
+.my-location-button.centered {
+  background: #1a73e8;
+  color: #fff;
+}
+
+.my-location-button.searching svg {
+  animation: my-location-search 1s ease-in-out infinite alternate;
+}
+
+@keyframes my-location-search {
+  to { opacity: 0.3; }
+}
+
+.my-location-dot {
+  width: 18px;
+  height: 18px;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  background: #1a73e8;
+  box-shadow: 0 0 5px rgb(0 0 0 / 45%);
+  pointer-events: none;
+}
+
+.my-location-dot.lost {
+  background: #8a8f94;
+}
+
+.food-popup span,
+.food-popup small {
+  display: block;
+  margin-top: 3px;
+  color: #6b695f;
+  font-size: 11px;
+}
