@@ -1844,12 +1844,30 @@
   .map-overlay-controls {
     top: 8px;
     left: 8px;
+    grid-template-columns: auto auto;
+    width: auto;
+    max-width: min(220px, calc(100% - 64px));
     max-height: calc(100% - 60px);
+    gap: 6px;
+  }
+
+  .map-overlay-controls > :not(.map-overview-button, .map-layers-toggle, .map-layers),
+  .map-layers > * {
+    grid-column: 1 / -1;
   }
 
   .map-overview-button,
   .map-back-button,
-  .map-layers-toggle,
+  .map-layers-toggle {
+    min-height: 36px;
+    padding: 6px 10px;
+    white-space: nowrap;
+  }
+
+  .map-back-button {
+    white-space: normal;
+  }
+
   .ski-area-popup button {
     min-height: 40px;
   }
@@ -1857,15 +1875,39 @@
   .map-layers-toggle {
     display: block;
     border: 0;
-    background: transparent;
+    border-radius: 6px;
+    background: #fff;
     color: var(--ink);
     font: inherit;
     font-weight: 650;
     cursor: pointer;
   }
 
-  .map-layers:not(.open) {
+  /* Closed: only the small buttons, so the map stays visible. */
+  .map-overlay-controls:not(.open) {
+    overflow: visible;
+    padding: 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
+  }
+
+  .map-overlay-controls:not(.open) > button {
+    box-shadow: 0 1px 5px rgb(38 53 42 / 25%);
+  }
+
+  .map-overlay-controls:not(.open) > .map-data-saver,
+  .map-overlay-controls:not(.open) > .map-layers,
+  .map-overlay-controls:not(.open) > .map-save-area {
     display: none;
+  }
+
+  /* Saving stops when the page closes, so always show that it is busy. */
+  .map-overlay-controls:not(.open) > .map-save-area:has(progress) {
+    display: grid;
+    padding: 6px 9px;
+    border-radius: 6px;
+    background: rgb(255 255 255 / 94%);
   }
 
   .map-overlay-controls label {
@@ -2094,6 +2136,21 @@
   line-height: 1.4;
 }
 
+.route-warning {
+  margin: 0;
+  padding: 7px 9px;
+  border-left: 3px solid #b65f00;
+  border-radius: 4px;
+  background: #fff3e2;
+  color: #4f3208;
+  line-height: 1.4;
+}
+
+.route-warning a {
+  color: #7a3f00;
+  font-weight: 650;
+}
+
 .route-message {
   color: #8b3f32;
 }
@@ -2163,7 +2220,8 @@
 
 @media (max-width: 700px) {
   .route-open-button {
-    min-height: 44px;
+    min-height: 36px;
+    padding: 6px 10px;
   }
 
   .route-panel {
@@ -2192,7 +2250,8 @@
 
   .route-options button,
   .route-options select {
-    min-height: 40px;
+    min-height: 36px;
+    padding-block: 5px;
   }
 
   .route-options select {

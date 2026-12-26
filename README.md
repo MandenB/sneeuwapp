@@ -23,7 +23,7 @@ The predicted snow-depth graph uses each available model's hourly snow-depth for
 
 The historical snow-depth tab requests the selected October–September season from Open-Meteo's Historical Weather API when opened. It offers the current season and nine previous seasons, and plots the last available hourly reading for each local date at either selected elevation; historical model estimates may differ from measurements at the resort.
 
-In supported ski areas the map offers a route planner: choose where you are, by tapping the map or sharing your location, and a destination, and it finds the quickest way over runs and lifts, optionally avoiding harder runs. Your location is only used in the browser. Times are rough estimates, and the planner does not know which runs and lifts are open.
+In supported ski areas the map offers a route planner: choose where you are, by tapping the map or sharing your location, and a destination, and it finds the quickest way over runs and lifts, optionally avoiding harder runs. Your location is only used in the browser. Times are rough estimates, and the planner does not know which runs and lifts are open: it warns about that and links to the ski area's own page.
 
 ### Using little data
 
@@ -47,7 +47,7 @@ npm run data:ski-tiles
 Run this once before `npm run dev` to see runs and lifts locally. It cuts the lines in `public/data/ski-lines.json.gz` into map tiles (`public/data/ski-lines.pmtiles`, not in git) without downloading anything.
 
 - `npm run data:ski-refresh` first asks the [VK Maps Overpass API](https://maps.mail.ru/osm/tools/overpass/) which runs and lifts were added, changed, or removed in OpenStreetMap since the last time, and fetches only those. Without a `ski-lines.json.gz` it downloads the whole Alps.
-- `npm run data:ski-routes` rebuilds the networks for the route planner in `public/data/routes/`. The planner only appears for the ski areas listed in `scripts/build-ski-routes.mjs` (now Les 3 Vallées), because how runs and lifts connect has to be checked per area. Elevations come from Open-Meteo and use a large part of its free hourly limit, so they are cached and this is not part of the deploy.
+- `npm run data:ski-routes` rebuilds the networks for the route planner in `public/data/routes/`; add `-- portes-du-soleil` for one area. The planner only appears for the ski areas listed in `scripts/build-ski-routes.mjs` (now Les 3 Vallées and Portes du Soleil), because how runs and lifts connect has to be checked per area. Elevations come from Open-Meteo and use a large part of its free hourly limit, so they are cached and this is not part of the deploy.
 - `npm run data:ski-areas` refreshes `public/data/ski-areas.geojson`, the ski areas shown when zoomed out.
 
 The deploy workflow refreshes the runs and lifts every Monday and when started manually, continuing from the copy that is online. A normal push does not contact OpenStreetMap.

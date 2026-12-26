@@ -72,8 +72,14 @@ function formatDistance(meters: number) {
   return meters < 1000 ? `${Math.round(meters / 10) * 10} m` : `${(meters / 1000).toFixed(1)} km`
 }
 
+// Longer than this is through a village, not across the snow between two lifts.
+const villageWalkMeters = 200
+
 function describeStep({ kind, type, name, difficulty, length, climb }: RouteStep) {
-  if (kind === 'walk') return { title: 'Walk or push', detail: formatDistance(length) }
+  if (kind === 'walk') {
+    const title = name ? `Walk through ${name}` : length > villageWalkMeters ? 'Walk to the lift' : 'Walk or push'
+    return { title, detail: formatDistance(length) }
+  }
   if (kind === 'piste') {
     return { title: name || 'Connecting run', detail: `${difficultyLabels[difficulty]} · ${formatDistance(length)}` }
   }
@@ -337,6 +343,10 @@ function RoutePlanner({ map, onOpenChange }: RoutePlannerProps) {
             <strong>About {route.minutes} min</strong>
             {` · ${route.liftCount} ${route.liftCount === 1 ? 'lift' : 'lifts'} · ${formatDistance(route.pisteLength)} skiing · ${route.descent.toLocaleString()} m down`}
           </p>
+          <p className="route-warning">
+            <strong>Runs and lifts can be closed.</strong> This route does not check that.{' '}
+            <a href={openArea.statusUrl} target="_blank" rel="noreferrer">See what is open today</a>
+          </p>
           <ol className="route-steps">
             {steps.map((step, index) => {
               const { title, detail } = describeStep(step)
@@ -353,7 +363,7 @@ function RoutePlanner({ map, onOpenChange }: RoutePlannerProps) {
         </>
       )}
       <p className="route-note">
-        Planning aid only: it does not know which runs and lifts are open. Follow the signs on the mountain.
+        Planning aid only. Always follow the signs on the mountain.
       </p>
     </section>
   )
