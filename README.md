@@ -18,7 +18,7 @@ Location search combines Open-Meteo geocoding with the ski areas on the map, so 
 
 The 3D map uses Mapterhorn elevation tiles and OpenFreeMap vector tiles styled with a winter palette, with source attribution shown on the map. Terrain resolution varies by region. When zoomed out, the map shows every named ski area in the Alps; selecting one zooms in and offers a shortcut to its forecast. Ski runs and lifts come from OpenStreetMap as pre-built vector tiles, so only the part in view is downloaded, simplified for the zoom level; coverage depends on OSM mapping within the Alpine region. The optional slope-angle overlay is derived from the visible terrain samples and is an approximate terrain characteristic, not an avalanche forecast or safety assessment.
 
-Weather data is provided by [Open-Meteo](https://open-meteo.com/) with no API key. The app requests a catalogue of known global and Alpine regional model feeds, then displays models that return data for the selected location and chart variable. The graph extends through the longest available forecast for the selected variable (up to 16 days) and does not fill unavailable model data. Click or focus the graph and use the arrow keys to inspect each model at a forecast time. Model availability and forecast duration vary by location and variable; shorter coverage is marked. The catalogue may not include every model Open-Meteo adds. A mean uses available model data and is a guide, not a separate forecast or certainty.
+Weather data is provided by [Open-Meteo](https://open-meteo.com/) with no API key. The app requests a catalogue of known global and Alpine regional model feeds, then displays models that return data for the selected location and chart variable. The graph extends through the longest available forecast for the selected variable (up to 16 days) and does not fill unavailable model data. Click or focus the graph and use the arrow keys to inspect each model at a forecast time. Model availability and forecast duration vary by location and variable; shorter coverage is marked. The catalogue may not include every model Open-Meteo adds. To stay within the free limits, answers are kept on the device and reused for a quarter of an hour (an hour for the model comparison, half a day for past seasons), and the model comparison for the mountain is only requested when it is opened. A mean uses available model data and is a guide, not a separate forecast or certainty.
 
 The predicted snow-depth graph uses each available model's hourly snow-depth forecast, displayed in centimetres at 12-hour intervals. It represents estimated snow on the ground, not new snowfall, and is only shown for models that return data for the selected elevation.
 
@@ -26,11 +26,15 @@ Snow quality is an estimate made in the browser (`src/snowQuality.ts`) from two 
 
 The historical snow-depth tab requests the selected October–September season from Open-Meteo's Historical Weather API when opened. It offers the current season and nine previous seasons, and plots the last available hourly reading for each local date at either selected elevation; historical model estimates may differ from measurements at the resort.
 
+The location button on the map shows where you are, with a dot that moves along. It works without a connection too, and your position is only used in the browser.
+
+The "Places to eat" layer shows huts, restaurants, cafés and bars within 250 m of a run or lift, from OpenStreetMap. It is downloaded when it is first turned on. Whether a place is open is not known.
+
 In supported ski areas the map offers a route planner: choose where you are, by tapping the map or sharing your location, and a destination, and it finds the quickest way over runs and lifts, optionally avoiding harder runs. Your location is only used in the browser. Times are rough estimates, and the planner does not know which runs and lifts are open: it warns about that and links to the ski area's own page.
 
 ### Using little data
 
-- **Data saver** (on by default on phones) shows a flat map, except in saved areas. The elevation data for the 3D mountains is by far the largest download.
+- **Data saver** (off by default) shows a flat map, except in saved areas. The elevation data for the 3D mountains is by far the largest download.
 - **Save ski area** downloads the whole area around the chosen resort, including 3D, runs, lifts and the route planner (about 20 MB for Les 3 Vallées). The saved parts are checked each time the map opens, and missing ones can be downloaded again. After saving, the map and routes there work with hardly any data, or without a connection. Weather always needs a connection.
 - A service worker (`public/sw.js`) keeps the app and every part of the map that was viewed on the device. The worker only runs in the built app: use `npm run build` and `npm run preview` to try it.
 
@@ -50,6 +54,7 @@ npm run data:ski-tiles
 Run this once before `npm run dev` to see runs and lifts locally. It cuts the lines in `public/data/ski-lines.json.gz` into map tiles (`public/data/ski-lines.pmtiles`, not in git) without downloading anything.
 
 - `npm run data:ski-refresh` first asks the [VK Maps Overpass API](https://maps.mail.ru/osm/tools/overpass/) which runs and lifts were added, changed, or removed in OpenStreetMap since the last time, and fetches only those. Without a `ski-lines.json.gz` it downloads the whole Alps.
+- `npm run data:food` fetches the places to eat near the runs and lifts (`public/data/food.geojson`). It is not part of the deploy.
 - `npm run data:ski-routes` rebuilds the networks for the route planner in `public/data/routes/`; add `-- portes-du-soleil` for one area. The planner only appears for the ski areas listed in `scripts/build-ski-routes.mjs` (now Les 3 Vallées and Portes du Soleil), because how runs and lifts connect has to be checked per area. Elevations come from Open-Meteo and use a large part of its free hourly limit, so they are cached and this is not part of the deploy.
 - `npm run data:ski-areas` refreshes `public/data/ski-areas.geojson`, the ski areas shown when zoomed out.
 

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { Resort } from './search.ts'
+import { fetchWeather } from './weather.ts'
 import { rateSnow, snowKinds } from './snowQuality.ts'
 import type { SnowHours, SnowQuality, SnowState } from './snowQuality.ts'
 
@@ -16,7 +17,7 @@ async function getSnowQuality(resort: Resort, elevations: number[], signal: Abor
     forecast_days: '5',
     timezone: 'auto',
   }).toString()
-  const response = await fetch(url, { signal })
+  const response = await fetchWeather(url, signal)
   if (!response.ok) throw new Error('Snow quality is unavailable right now. Please try again later.')
   const data = (await response.json()) as { hourly?: SnowHours }[]
   if (!Array.isArray(data) || data.length !== elevations.length) {
@@ -46,9 +47,10 @@ function dayLabel(day: string, index: number) {
   return new Intl.DateTimeFormat('en', { weekday: 'short', timeZone: 'UTC' }).format(new Date(`${day}T12:00:00Z`))
 }
 
-export function SnowQualitySection({ resort, upperElevation, currentTime }: {
+export function SnowQualitySection({ resort, upperElevation, elevationReady, currentTime }: {
   resort: Resort
   upperElevation: number
+  elevationReady: boolean
   currentTime: string
 }) {
   const [qualities, setQualities] = useState<SnowQuality[] | null>(null)
@@ -58,6 +60,7 @@ export function SnowQualitySection({ resort, upperElevation, currentTime }: {
     const controller = new AbortController()
     setQualities(null)
     setError('')
+    if (!elevationReady) return
     void getSnowQuality(resort, [upperElevation, resort.elevation], controller.signal)
       .then(setQualities)
       .catch((failure: unknown) => {
@@ -65,7 +68,7 @@ export function SnowQualitySection({ resort, upperElevation, currentTime }: {
         setError(failure instanceof Error ? failure.message : 'Snow quality could not be loaded.')
       })
     return () => controller.abort()
-  }, [resort, upperElevation])
+  }, [resort, upperElevation, elevationReady])
 
   const today = currentTime.slice(0, 10)
   const mountain = qualities?.[0]

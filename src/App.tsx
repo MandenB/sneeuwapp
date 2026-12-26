@@ -4,6 +4,7 @@ import type { SkiArea } from './MapView.tsx'
 import { findSkiArea, loadAreas, realAreaKm, searchAlpineLocations, searchLocations } from './search.ts'
 import type { Resort, SearchOption } from './search.ts'
 import { SnowQualitySection } from './SnowQualitySection.tsx'
+import { fetchWeather } from './weather.ts'
 
 const MapView = lazy(() => import('./MapView.tsx'))
 
@@ -308,7 +309,7 @@ async function getWeather(resort: Resort, signal: AbortSignal, elevation = resor
     timezone: 'auto',
   }).toString()
 
-  const response = await fetch(url, { signal })
+  const response = await fetchWeather(url, signal)
   if (!response.ok) throw new Error('Mountain weather is unavailable right now. Please try again.')
   return (await response.json()) as WeatherData
 }
@@ -332,7 +333,7 @@ async function getModelForecast(
     models: forecastModels.map((model) => model.id).join(','),
   }).toString()
 
-  const response = await fetch(url, { signal })
+  const response = await fetchWeather(url, signal, 60)
   if (!response.ok) throw new Error('Model comparison data is unavailable right now. Please try again.')
   const data = (await response.json()) as {
     hourly: Record<string, unknown>
@@ -391,7 +392,7 @@ async function getHistoricalSnowDepth(
     timezone: 'auto',
   }).toString()
 
-  const response = await fetch(url, { signal })
+  const response = await fetchWeather(url, signal, 12 * 60)
   if (!response.ok) throw new Error('Historical snow-depth data is unavailable for this location. Please try again later.')
   const data = (await response.json()) as {
     hourly?: { time?: unknown; snow_depth?: unknown }
@@ -489,6 +490,7 @@ function ModelSnowfallChart({
   mountainForecast,
   mountainForecastLoading,
   mountainForecastError,
+  onMountainForecastWanted,
   currentTime,
   unit,
   resort,
@@ -498,6 +500,7 @@ function ModelSnowfallChart({
   mountainForecast: ModelForecast | null
   mountainForecastLoading: boolean
   mountainForecastError: string
+  onMountainForecastWanted: () => void
   currentTime: string
   unit: Unit
   resort: Resort
@@ -764,7 +767,10 @@ function ModelSnowfallChart({
           role="tab"
           aria-selected={forecastElevation === 'mountain'}
           className={forecastElevation === 'mountain' ? 'selected' : ''}
-          onClick={() => setForecastElevation('mountain')}
+          onClick={() => {
+            setForecastElevation('mountain')
+            onMountainForecastWanted()
+          }}
         >
           Mountain · {upperElevation.toLocaleString()} m
         </button>
@@ -1351,6 +1357,12 @@ function App() {
   const [mountainModelForecast, setMountainModelForecast] = useState<ModelForecast | null>(null)
   const [mountainModelLoading, setMountainModelLoading] = useState(true)
   const [mountainModelError, setMountainModelError] = useState('')
+  // The heaviest question for the weather service, so only asked when someone opens that graph.
+  const [mountainModelsWantedFor, setMountainModelsWantedFor] = useState<Resort | null>(null)
+  // The mountain height can still change until the ski area is looked up; asking before that is a waste.
+  const [heightKnownFor, setHeightKnownFor] = useState<Resort | null>(null)
+  const elevationReady = heightKnownFor === resort
+  const mountainModelsWanted = elevationReady && mountainModelsWantedFor === resort
   const [unit, setUnit] = useState<Unit>('celsius')
   const [loading, setLoading] = useState(true)
   const [upperLoading, setUpperLoading] = useState(true)
@@ -1450,6 +1462,7 @@ function App() {
     setUpperWeather(null)
     setUpperLoading(true)
     setUpperError('')
+    if (!elevationReady) return
 
     void getWeather(resort, controller.signal, upperElevation)
       .then(setUpperWeather)
@@ -1466,13 +1479,14 @@ function App() {
       })
 
     return () => controller.abort()
-  }, [resort, upperElevation])
+  }, [resort, upperElevation, elevationReady])
 
   useEffect(() => {
     const controller = new AbortController()
     setMountainModelForecast(null)
     setMountainModelLoading(true)
     setMountainModelError('')
+    if (!mountainModelsWanted) return
 
     void getModelForecast(resort, controller.signal, upperElevation)
       .then(setMountainModelForecast)
@@ -1489,14 +1503,16 @@ function App() {
       })
 
     return () => controller.abort()
-  }, [resort, upperElevation])
+  }, [resort, upperElevation, mountainModelsWanted])
 
   useEffect(() => {
     let current = true
     setAreaHeights(null)
     void loadAreas().then((areas) => {
+      if (!current) return
+      setHeightKnownFor(resort)
       const area = findSkiArea(areas, resort)
-      if (!current || !area || area.sizeKm < realAreaKm || area.bottom === undefined || area.top === undefined) return
+      if (!area || area.sizeKm < realAreaKm || area.bottom === undefined || area.top === undefined) return
       setAreaHeights({ bottom: area.bottom, top: area.top })
       // Only replace the first estimate, not a height that someone entered or is typing.
       const estimate = defaultUpperElevation(resort)
@@ -1880,6 +1896,7 @@ function App() {
             <SnowQualitySection
               resort={resort}
               upperElevation={upperElevation}
+              elevationReady={elevationReady}
               currentTime={current.time}
             />
 
@@ -1889,6 +1906,7 @@ function App() {
                 mountainForecast={mountainModelForecast}
                 mountainForecastLoading={mountainModelLoading}
                 mountainForecastError={mountainModelError}
+                onMountainForecastWanted={() => setMountainModelsWantedFor(resort)}
                 currentTime={current.time}
                 unit={unit}
                 resort={resort}
