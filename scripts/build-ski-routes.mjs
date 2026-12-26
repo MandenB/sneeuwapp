@@ -1,11 +1,28 @@
 // Builds the route networks: which run leads to which lift, and the other way around.
 // Only for the ski areas listed here, because the result has to be checked per area.
-// Run with: npm run data:ski-routes
+// Run with: npm run data:ski-routes, or for one area: npm run data:ski-routes -- portes-du-soleil
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { queryOverpass } from './overpass.mjs'
 
 const areas = [
-  { id: 'les-3-vallees', name: 'Les 3 Vallées', bounds: { south: 45.2, west: 6.47, north: 45.45, east: 6.72 } },
+  {
+    id: 'les-3-vallees',
+    name: 'Les 3 Vallées',
+    bounds: { south: 45.2, west: 6.47, north: 45.45, east: 6.72 },
+    statusUrl: 'https://www.les3vallees.com/en/live/lifts-and-trails-opening',
+  },
+  {
+    id: 'portes-du-soleil',
+    name: 'Portes du Soleil',
+    bounds: { south: 46.12, west: 6.62, north: 46.35, east: 6.93 },
+    statusUrl: 'https://en.portesdusoleil.com/in-winter/openings-slopes-and-lifts/',
+    // Lifts on both sides of a village, which people walk between.
+    villageWalks: [
+      { name: 'Morzine', from: [6.7019, 46.1799], to: [6.7035, 46.1835] },
+      { name: 'Les Gets', from: [6.6687, 46.157], to: [6.6698, 46.1608] },
+      { name: 'Morgins', from: [6.8581, 46.2367], to: [6.8542, 46.2411] },
+    ],
+  },
 ]
 
 const outputDirectory = new URL('../public/data/routes/', import.meta.url)
@@ -28,6 +45,11 @@ const elevationGrid = 90
 const flatDrop = 10
 const shortFlatDrop = 20
 const maxPieceLength = 200
+// Runs are drawn downhill. Only believe the elevation data over that when it is this clear.
+const wrongWayClimb = 40
+const maxVillageSnap = 60
+const streetDetour = 1.3
+const maxWalkFromRunEnd = 300
 
 const key = ([longitude, latitude]) => `${longitude},${latitude}`
 const round = (value) => Number(value.toFixed(6))
@@ -76,11 +98,16 @@ async function getElevations(points) {
   return points.map((point) => known[key(point)])
 }
 
+function isInUse(tags) {
+  return tags.abandoned !== 'yes' && tags['piste:abandoned'] !== 'yes' && tags['piste:status'] !== 'closed' &&
+    !(tags.aerialway && tags.access === 'private')
+}
+
 function buildLines(elements) {
   return elements.flatMap(({ id, tags = {}, geometry = [] }) => {
     const points = geometry.filter(Boolean).map(({ lon, lat }) => [round(lon), round(lat)])
     const isLift = Boolean(tags.aerialway)
-    if (points.length < 2 || tags.area === 'yes' || (isLift && !lifts.has(tags.aerialway))) return []
+    if (points.length < 2 || !isInUse(tags) || tags.area === 'yes' || (isLift && !lifts.has(tags.aerialway))) return []
     return [{
       id,
       kind: isLift ? 'lift' : 'piste',
@@ -163,7 +190,7 @@ function findLargestGroup(nodeCount, edges) {
   return (node) => find(node) === largest
 }
 
-async function buildNetwork({ id, name, bounds }) {
+async function buildNetwork({ id, name, bounds, villageWalks = [] }) {
   const bbox = `${bounds.south},${bounds.west},${bounds.north},${bounds.east}`
   const rawFile = new URL(`${id}.json`, cacheDirectory)
   const useCache = process.argv.includes('--cached')
@@ -189,7 +216,7 @@ async function buildNetwork({ id, name, bounds }) {
     // The direction follows from the whole run, as short pieces are too flat to tell.
     const drop = elevationAt(line.points[0]) - elevationAt(line.points.at(-1))
     const bothWays = line.kind === 'lift' ? line.bothWays : Math.abs(drop) < (line.length < elevationGrid ? shortFlatDrop : flatDrop)
-    const backwards = line.kind === 'lift' ? drop > flatDrop : drop < 0
+    const backwards = line.kind === 'lift' ? drop > flatDrop : drop < -wrongWayClimb
     return {
       from: backwards ? to : from,
       to: backwards ? from : to,
@@ -205,6 +232,32 @@ async function buildNetwork({ id, name, bounds }) {
   walks.forEach(({ from, to, points, length }) => {
     if (length > elevationGrid / 2 && Math.abs(elevations[from] - elevations[to]) > maxWalkClimb) return
     edges.push({ from, to, kind: 'walk', name: '', length: Math.round(length), bothWays: true, points })
+  })
+
+  const project = createProjection(bounds)
+  const distance = (a, b) => Math.hypot(project(a)[0] - project(b)[0], project(a)[1] - project(b)[1])
+  const liftEnds = [...new Set(edges.filter(({ kind }) => kind === 'lift').flatMap(({ from, to }) => [from, to]))]
+  villageWalks.forEach((walk) => {
+    const [from, to] = [walk.from, walk.to].map((point) => {
+      const nearest = liftEnds.reduce((best, node) => distance(nodes[node], point) < distance(nodes[best], point) ? node : best)
+      if (distance(nodes[nearest], point) > maxVillageSnap) throw new Error(`No lift found for the walk through ${walk.name}.`)
+      return nearest
+    })
+    const length = Math.round(distance(nodes[from], nodes[to]) * streetDetour)
+    edges.push({ from, to, kind: 'walk', name: walk.name, length, bothWays: true, points: [nodes[from], nodes[to]] })
+  })
+
+  // Runs that end in a village, a short walk from the next lift.
+  const left = new Set(edges.flatMap(({ from, to, bothWays }) => bothWays ? [from, to] : [from]))
+  const liftStarts = [...new Set(edges.filter(({ kind }) => kind === 'lift').map(({ from }) => from))]
+  const runEnds = new Set(edges.filter(({ kind, to }) => kind === 'piste' && !left.has(to)).map(({ to }) => to))
+  runEnds.forEach((from) => {
+    const [to] = liftStarts
+      .filter((node) => distance(nodes[node], nodes[from]) <= maxWalkFromRunEnd && Math.abs(elevations[node] - elevations[from]) <= maxWalkClimb)
+      .sort((a, b) => distance(nodes[a], nodes[from]) - distance(nodes[b], nodes[from]))
+    if (to === undefined) return
+    const length = Math.round(distance(nodes[from], nodes[to]) * streetDetour)
+    edges.push({ from, to, kind: 'walk', name: '', length, bothWays: true, points: [nodes[from], nodes[to]] })
   })
 
   const inLargestGroup = findLargestGroup(nodes.length, edges)
@@ -223,5 +276,10 @@ async function buildNetwork({ id, name, bounds }) {
 
 await mkdir(outputDirectory, { recursive: true })
 await mkdir(cacheDirectory, { recursive: true })
-for (const area of areas) await buildNetwork(area)
-await writeFile(new URL('index.json', outputDirectory), JSON.stringify(areas))
+const chosen = process.argv.slice(2).filter((argument) => !argument.startsWith('--'))
+const unknown = chosen.find((id) => !areas.some((area) => area.id === id))
+if (unknown) throw new Error(`There is no ski area called ${unknown} in this script.`)
+for (const area of areas) {
+  if (chosen.length === 0 || chosen.includes(area.id)) await buildNetwork(area)
+}
+await writeFile(new URL('index.json', outputDirectory), JSON.stringify(areas.map(({ id, name, bounds, statusUrl }) => ({ id, name, bounds, statusUrl }))))

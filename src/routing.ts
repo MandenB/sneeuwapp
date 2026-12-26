@@ -4,6 +4,8 @@ export type RouteArea = {
   id: string
   name: string
   bounds: { south: number; west: number; north: number; east: number }
+  /** The ski area's own page with what is open today. */
+  statusUrl: string
 }
 
 type RouteEdge = {

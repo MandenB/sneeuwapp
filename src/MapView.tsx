@@ -784,7 +784,7 @@ function MapView({ active, latitude, longitude, resortName, focusRequest, onSele
         role="region"
         aria-label={`Interactive map around ${resortName}`}
       />
-      <div className="map-overlay-controls" role="group" aria-label="Map overlays">
+      <div id="map-options" className={`map-overlay-controls${layersOpen ? ' open' : ''}`} role="group" aria-label="Map overlays">
         <button
           type="button"
           className="map-overview-button"
@@ -794,6 +794,15 @@ function MapView({ active, latitude, longitude, resortName, focusRequest, onSele
           }}
         >
           Show all ski areas
+        </button>
+        <button
+          type="button"
+          className="map-layers-toggle"
+          aria-expanded={layersOpen}
+          aria-controls="map-options"
+          onClick={() => setLayersOpen((open) => !open)}
+        >
+          Options {layersOpen ? '▴' : '▾'}
         </button>
         {awayFromResort && (
           <button
@@ -821,16 +830,7 @@ function MapView({ active, latitude, longitude, resortName, focusRequest, onSele
             onAreasChange={() => void loadSavedAreas().then(setSavedAreas)}
           />
         )}
-        <button
-          type="button"
-          className="map-layers-toggle"
-          aria-expanded={layersOpen}
-          aria-controls="map-layers"
-          onClick={() => setLayersOpen((open) => !open)}
-        >
-          Layers and legend {layersOpen ? '▴' : '▾'}
-        </button>
-        <div id="map-layers" className={`map-layers${layersOpen ? ' open' : ''}`}>
+        <div className="map-layers">
         <label>
           <input
             type="checkbox"
