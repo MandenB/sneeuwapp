@@ -3,6 +3,7 @@ import './App.css'
 import type { SkiArea } from './MapView.tsx'
 import { findSkiArea, loadAreas, realAreaKm, searchAlpineLocations, searchLocations } from './search.ts'
 import type { Resort, SearchOption } from './search.ts'
+import { SnowQualitySection } from './SnowQualitySection.tsx'
 
 const MapView = lazy(() => import('./MapView.tsx'))
 
@@ -1874,6 +1875,12 @@ function App() {
               unit={unit}
               loading={upperLoading}
               error={upperError}
+            />
+
+            <SnowQualitySection
+              resort={resort}
+              upperElevation={upperElevation}
+              currentTime={current.time}
             />
 
             {modelForecast
