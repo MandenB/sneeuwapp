@@ -2376,3 +2376,75 @@
     min-height: 38px;
   }
 }
+
+/* Snow quality */
+.snow-now {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.snow-now article {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid #efeee9;
+  border-radius: 7px;
+}
+
+.snow-now article > span,
+.snow-now p {
+  margin: 0;
+  color: #77756a;
+  font-size: 10px;
+}
+
+.snow-now strong {
+  color: #303d33;
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.snow-days {
+  width: 100%;
+  margin-top: 12px;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.snow-days th,
+.snow-days td {
+  padding: 7px 6px;
+  border-top: 1px solid #efeee9;
+  color: #303d33;
+  font-size: 11px;
+  font-weight: 550;
+  text-align: left;
+}
+
+.snow-days thead th {
+  border-top: 0;
+  color: #77756a;
+  font-size: 10px;
+}
+
+.snow-days th:first-child {
+  width: 22%;
+}
+
+.snow-kind::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: #c9c6bc;
+}
+
+.snow-kind.great::before { background: #3f8fd0; }
+.snow-kind.good::before { background: #5c9a72; }
+.snow-kind.fair::before { background: #e5a84e; }
+.snow-kind.poor::before { background: #c4553f; }

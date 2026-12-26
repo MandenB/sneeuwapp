@@ -5,6 +5,7 @@ A ski-weather overview for the European Alps. Type a resort, village, or nearby 
 - A dedicated Forecast tab and a Map tab with rotatable, zoomable 3D terrain centered on the selected location
 - Current conditions and temperature
 - Estimated new snowfall over the next 24 hours
+- Snow quality (powder, packed, wind-blown, wet, icy and so on) for the resort and the mountain, now and for five days
 - Modelled snow depth, cloud cover, wind direction, speed, and gusts
 - An OpenSnow-inspired model chart (up to 16 days where available) with an adjustable day-range slider, clickable values for each available model, and tabs for snowfall, predicted snow depth, cloud cover, temperature, and wind speed
 - Forecast and historical snow-depth graphs with separate selected-location and upper-mountain elevation tabs
@@ -20,6 +21,8 @@ The 3D map uses Mapterhorn elevation tiles and OpenFreeMap vector tiles styled w
 Weather data is provided by [Open-Meteo](https://open-meteo.com/) with no API key. The app requests a catalogue of known global and Alpine regional model feeds, then displays models that return data for the selected location and chart variable. The graph extends through the longest available forecast for the selected variable (up to 16 days) and does not fill unavailable model data. Click or focus the graph and use the arrow keys to inspect each model at a forecast time. Model availability and forecast duration vary by location and variable; shorter coverage is marked. The catalogue may not include every model Open-Meteo adds. A mean uses available model data and is a guide, not a separate forecast or certainty.
 
 The predicted snow-depth graph uses each available model's hourly snow-depth forecast, displayed in centimetres at 12-hour intervals. It represents estimated snow on the ground, not new snowfall, and is only shown for models that return data for the selected elevation.
+
+Snow quality is an estimate made in the browser (`src/snowQuality.ts`) from two weeks of past weather and the forecast: new snow, thaw, refreezing, rain, sun and wind. It does not know about artificial snow and only roughly allows for grooming. It is not a report from the ski area and says nothing about avalanche danger.
 
 The historical snow-depth tab requests the selected October–September season from Open-Meteo's Historical Weather API when opened. It offers the current season and nine previous seasons, and plots the last available hourly reading for each local date at either selected elevation; historical model estimates may differ from measurements at the resort.
 
