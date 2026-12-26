@@ -101,14 +101,14 @@ const comparisonMetrics: { id: ComparisonMetric; label: string }[] = [
 ]
 
 const initialResort: Resort = {
-  id: 'zermatt',
-  name: 'Zermatt',
-  country: 'Switzerland',
-  countryCode: 'CH',
-  admin1: 'Valais',
-  latitude: 46.01998,
-  longitude: 7.74863,
-  elevation: 1608,
+  id: '6544556',
+  name: 'Val Thorens',
+  country: 'France',
+  countryCode: 'FR',
+  admin1: 'Auvergne-Rhône-Alpes',
+  latitude: 45.29777,
+  longitude: 6.58377,
+  elevation: 2333,
 }
 
 const savedResortStorageKey = 'alpine-report-last-resort'
@@ -1318,14 +1318,18 @@ function loadMainTab(): MainTab {
   return navigator.onLine ? 'forecast' : 'map'
 }
 
+function defaultUpperElevation(resort: Resort) {
+  return Math.min(4500, Math.round((resort.elevation + 1200) / 50) * 50)
+}
+
 function App() {
   const [savedResort] = useState(loadSavedResort)
   const [activeTab, setActiveTab] = useState<MainTab>(loadMainTab)
   const [mapOpened, setMapOpened] = useState(activeTab === 'map')
   const [resort, setResort] = useState(savedResort.resort)
   const [mapFocusRequest, setMapFocusRequest] = useState(0)
-  const [upperElevation, setUpperElevation] = useState(2800)
-  const [upperElevationInput, setUpperElevationInput] = useState('2800')
+  const [upperElevation, setUpperElevation] = useState(() => defaultUpperElevation(savedResort.resort))
+  const [upperElevationInput, setUpperElevationInput] = useState(() => String(upperElevation))
   const [searchText, setSearchText] = useState(() => formatResortLabel(savedResort.resort))
   const [locationOptions, setLocationOptions] = useState<SearchOption[]>([])
   const [showSuggestions, setShowSuggestions] = useState(false)
@@ -1480,7 +1484,7 @@ function App() {
   }, [resort, upperElevation])
 
   function chooseResort(location: Resort) {
-    const nextUpperElevation = Math.min(4500, Math.round((location.elevation + 1200) / 50) * 50)
+    const nextUpperElevation = defaultUpperElevation(location)
     setResort(location)
     setMapFocusRequest((request) => request + 1)
     setUpperElevation(nextUpperElevation)
