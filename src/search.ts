@@ -28,13 +28,15 @@ type GeocodingResult = {
   population?: number
 }
 type Place = Resort & { settlement: boolean; population: number }
-type ListedArea = SkiArea & { sizeKm: number }
+/** `bottom` and `top` are the heights of the lowest and highest lift station, when known. */
+type ListedArea = SkiArea & { sizeKm: number; bottom?: number; top?: number }
 type Ranked = { option: SearchOption; score: number; size: number }
 
 const maxOptions = 8
 const maxAreaKm = 45
 const smallAreaKm = 2
-const realAreaKm = 5
+/** Smaller areas are usually a single slope, not what a whole resort is about. */
+export const realAreaKm = 5
 const nearbyKm = 10
 const alpineCountries = new Set(['FR', 'CH', 'IT', 'AT', 'DE', 'SI', 'LI'])
 // People write these differently from the names on the map.
@@ -119,7 +121,7 @@ export function loadAreas(): Promise<ListedArea[]> {
     .then(async (response) => {
       if (!response.ok) throw new Error(`Ski areas returned ${response.status}.`)
       const { features } = await response.json() as {
-        features: { properties: { name: string; sizeKm: number }; geometry: { coordinates: [number, number] } }[]
+        features: { properties: { name: string; sizeKm: number; bottom?: number; top?: number }; geometry: { coordinates: [number, number] } }[]
       }
       return features.map(({ properties, geometry: { coordinates: [longitude, latitude] } }) =>
         ({ ...properties, latitude, longitude }))

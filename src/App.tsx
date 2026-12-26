@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react'
 import './App.css'
 import type { SkiArea } from './MapView.tsx'
-import { searchAlpineLocations, searchLocations } from './search.ts'
+import { findSkiArea, loadAreas, realAreaKm, searchAlpineLocations, searchLocations } from './search.ts'
 import type { Resort, SearchOption } from './search.ts'
 
 const MapView = lazy(() => import('./MapView.tsx'))
@@ -1318,8 +1318,14 @@ function loadMainTab(): MainTab {
   return navigator.onLine ? 'forecast' : 'map'
 }
 
-function defaultUpperElevation(resort: Resort) {
-  return Math.min(4500, Math.round((resort.elevation + 1200) / 50) * 50)
+function lowestUpperElevation(resort: Resort) {
+  return Math.min(4500, Math.round(resort.elevation + 100))
+}
+
+/** Not above the highest lift, when that is known. */
+function defaultUpperElevation(resort: Resort, areaTop = 4500) {
+  const elevation = Math.min(4500, areaTop, Math.round((resort.elevation + 1200) / 50) * 50)
+  return Math.max(lowestUpperElevation(resort), elevation)
 }
 
 function App() {
@@ -1330,6 +1336,7 @@ function App() {
   const [mapFocusRequest, setMapFocusRequest] = useState(0)
   const [upperElevation, setUpperElevation] = useState(() => defaultUpperElevation(savedResort.resort))
   const [upperElevationInput, setUpperElevationInput] = useState(() => String(upperElevation))
+  const [areaHeights, setAreaHeights] = useState<{ bottom: number; top: number } | null>(null)
   const [searchText, setSearchText] = useState(() => formatResortLabel(savedResort.resort))
   const [locationOptions, setLocationOptions] = useState<SearchOption[]>([])
   const [showSuggestions, setShowSuggestions] = useState(false)
@@ -1349,7 +1356,7 @@ function App() {
   const [error, setError] = useState('')
   const [upperError, setUpperError] = useState('')
   const [modelError, setModelError] = useState('')
-  const minUpperElevation = Math.min(4500, Math.round(resort.elevation + 100))
+  const minUpperElevation = lowestUpperElevation(resort)
 
   useEffect(() => {
     try {
@@ -1482,6 +1489,22 @@ function App() {
 
     return () => controller.abort()
   }, [resort, upperElevation])
+
+  useEffect(() => {
+    let current = true
+    setAreaHeights(null)
+    void loadAreas().then((areas) => {
+      const area = findSkiArea(areas, resort)
+      if (!current || !area || area.sizeKm < realAreaKm || area.bottom === undefined || area.top === undefined) return
+      setAreaHeights({ bottom: area.bottom, top: area.top })
+      // Only replace the first estimate, not a height that someone entered or is typing.
+      const estimate = defaultUpperElevation(resort)
+      const capped = defaultUpperElevation(resort, area.top)
+      setUpperElevation((elevation) => elevation === estimate ? capped : elevation)
+      setUpperElevationInput((input) => input === String(estimate) ? String(capped) : input)
+    })
+    return () => { current = false }
+  }, [resort])
 
   function chooseResort(location: Resort) {
     const nextUpperElevation = defaultUpperElevation(location)
@@ -1736,20 +1759,22 @@ function App() {
           )}
         </form>
         <div className="resort-details">
-          <span className="resort-elevation">
-            <span aria-hidden="true">●</span> Location point · {resort.elevation.toLocaleString()} m
-          </span>
           {webcamUrl && (
             <a className="webcam-link" href={webcamUrl} target="_blank" rel="noreferrer">
-              Skiinfo webcams ↗
+              Webcams ↗
             </a>
           )}
-          <span className={`storage-note ${storageError ? 'storage-error' : ''}`} role={storageError ? 'alert' : undefined}>
-            {storageError || 'Last resort saved on this device'}
-          </span>
+          {storageError && <span className="storage-error" role="alert">{storageError}</span>}
         </div>
         <label className="upper-elevation-control" htmlFor="upper-elevation">
-          <span>UPPER-MOUNTAIN ELEVATION</span>
+          <span className="upper-elevation-label">
+            Mountain
+            <span>
+              {areaHeights
+                ? `Ski area ${areaHeights.bottom.toLocaleString()}–${areaHeights.top.toLocaleString()} m`
+                : `Resort ${Math.round(resort.elevation).toLocaleString()} m`}
+            </span>
+          </span>
           <span className="upper-elevation-input">
             <input
               id="upper-elevation"
