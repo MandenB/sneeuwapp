@@ -34,6 +34,7 @@ function toLine({ id, tags = {}, geometry }) {
     id,
     kind: lineKind(tags, points),
     difficulty: difficulties[tags['piste:difficulty'] ?? tags.difficulty] ?? 'unknown',
+    ...(tags.aerialway && { liftType: tags.aerialway }),
     name: tags.name ?? tags['name:en'] ?? tags['piste:ref'] ?? tags.ref ?? tags.local_ref ?? '',
     coordinates: points.map(({ lon, lat }) => [
       Number(lon.toFixed(6)), Number(lat.toFixed(6)),

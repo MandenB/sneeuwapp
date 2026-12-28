@@ -42,12 +42,13 @@ jobs:
       # The online copy of the lines is the most recent one; the copy in git is the
       # starting point for the first deploy. Weekly and manual runs then fetch only
       # what changed in OpenStreetMap, and keep the lines as they are if that fails.
+      # An online copy from before lifts had a type is skipped.
       - name: Prepare ski run and lift tiles
         env:
           EVENT_NAME: ${{ github.event_name }}
           LIVE_LINES: ${{ steps.pages.outputs.base_url }}/data/ski-lines.json.gz
         run: |
-          if curl --fail --silent --show-error --location --output live-lines.json.gz "$LIVE_LINES" && gzip --test live-lines.json.gz; then
+          if curl --fail --silent --show-error --location --output live-lines.json.gz "$LIVE_LINES" && gzip --test live-lines.json.gz && gzip -dc live-lines.json.gz | grep '"liftType"' > /dev/null; then
             mv live-lines.json.gz public/data/ski-lines.json.gz
           fi
           if [ "$EVENT_NAME" = push ]; then

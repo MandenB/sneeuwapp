@@ -28,7 +28,7 @@ The historical snow-depth tab requests the selected October–September season f
 
 The location button on the map shows where you are, with a dot that moves along. It works without a connection too, and your position is only used in the browser.
 
-The "Places to eat" layer shows huts, restaurants, cafés and bars within 250 m of a run or lift, from OpenStreetMap. It is downloaded when it is first turned on. Whether a place is open is not known.
+The "Places to eat" layer (brown) shows huts, restaurants, cafés and snacks within 250 m of a run or lift. The "Drinks & après-ski" layer (yellow) shows bars and clubs within 600 m, and restaurants that have a bar. Both come from OpenStreetMap, in one file that is downloaded when a layer is first turned on. OpenStreetMap has no fixed mark for après-ski, so it is recognised by the name, description or website; some places are missed. Whether a place is open is not known.
 
 In supported ski areas the map offers a route planner: choose where you are, by tapping the map or sharing your location, and a destination, and it finds the quickest way over runs and lifts, optionally avoiding harder runs. Your location is only used in the browser. Times are rough estimates, and the planner does not know which runs and lifts are open: it warns about that and links to the ski area's own page.
 
@@ -54,7 +54,7 @@ npm run data:ski-tiles
 Run this once before `npm run dev` to see runs and lifts locally. It cuts the lines in `public/data/ski-lines.json.gz` into map tiles (`public/data/ski-lines.pmtiles`, not in git) without downloading anything.
 
 - `npm run data:ski-refresh` first asks the [VK Maps Overpass API](https://maps.mail.ru/osm/tools/overpass/) which runs and lifts were added, changed, or removed in OpenStreetMap since the last time, and fetches only those. Without a `ski-lines.json.gz` it downloads the whole Alps.
-- `npm run data:food` fetches the places to eat near the runs and lifts (`public/data/food.geojson`). It is not part of the deploy.
+- `npm run data:food` fetches the places to eat and drink near the runs and lifts (`public/data/food.geojson`). It is not part of the deploy.
 - `npm run data:ski-routes` rebuilds the networks for the route planner in `public/data/routes/`; add `-- portes-du-soleil` for one area. The planner only appears for the ski areas listed in `scripts/build-ski-routes.mjs` (now Les 3 Vallées and Portes du Soleil), because how runs and lifts connect has to be checked per area. Elevations come from Open-Meteo and use a large part of its free hourly limit, so they are cached and this is not part of the deploy.
 - `npm run data:ski-areas` refreshes `public/data/ski-areas.geojson`, the ski areas shown when zoomed out.
 
