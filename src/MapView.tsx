@@ -4,7 +4,8 @@ import type { ExpressionSpecification, GeoJSONSource, VectorTileSource } from 'm
 import type { Feature, FeatureCollection, Polygon } from 'geojson'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import 'maplibre-gl/dist/maplibre-gl.css'
-import { findFood, loadFoodVisible, openFoodPopup, reloadFood, showFood, storeFoodVisible } from './foodLayer.ts'
+import { findFood, loadPlacesVisible, openFoodPopup, placeIcons, reloadFood, showPlaces, storePlacesVisible } from './foodLayer.ts'
+import type { PlaceLayer } from './foodLayer.ts'
 import MyLocation from './MyLocation.tsx'
 import RoutePlanner from './RoutePlanner.tsx'
 import SaveArea from './SaveArea.tsx'
@@ -51,6 +52,11 @@ const pisteColor: ExpressionSpecification = [
   'expert', '#343a35',
   'freeride', freerideColor,
   '#c98432',
+]
+const liftLabel: ExpressionSpecification = [
+  'case',
+  ['==', ['get', 'name'], ''], ['get', 'liftType'],
+  ['concat', ['get', 'name'], '\n', ['get', 'liftType']],
 ]
 const skiAreaLayerIds = ['ski-area-dots', 'ski-area-names']
 const alpsBounds: [[number, number], [number, number]] = [[5, 43.7], [16.2, 48.1]]
@@ -203,6 +209,16 @@ function createSlopeFeatures(map: MapLibreMap): SlopeFeatureCollection {
   return { type: 'FeatureCollection', features }
 }
 
+function PlaceIcon({ name }: { name: keyof typeof placeIcons }) {
+  const { path, fill, line } = placeIcons[name]
+  return (
+    <svg className="place-icon" viewBox="0 0 24 24" fill="none" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="11.5" fill={fill} />
+      <path d={path} stroke={line} strokeWidth="1.6" />
+    </svg>
+  )
+}
+
 function MapView({ active, latitude, longitude, resortName, focusRequest, onSelectArea }: MapViewProps) {
   const onSelectAreaRef = useRef(onSelectArea)
   const planningRef = useRef(false)
@@ -216,7 +232,7 @@ function MapView({ active, latitude, longitude, resortName, focusRequest, onSele
   const [mapLoaded, setMapLoaded] = useState(false)
   const [mapError, setMapError] = useState('')
   const [pistesVisible, setPistesVisible] = useState(true)
-  const [foodVisible, setFoodVisible] = useState(loadFoodVisible)
+  const [placesVisible, setPlacesVisible] = useState(loadPlacesVisible)
   const [tilesState, setTilesState] = useState<LoadState>('loading')
   const [slopeLoading, setSlopeLoading] = useState(false)
   const [layersOpen, setLayersOpen] = useState(false)
@@ -410,6 +426,8 @@ function MapView({ active, latitude, longitude, resortName, focusRequest, onSele
         filter: ['all',
           ['==', ['get', 'kind'], 'lift'],
           ['!=', ['get', 'name'], ''],
+          // Close up, the label halfway can be out of view. Tiles saved by an older version have no such label.
+          ['any', ['>=', ['zoom'], 15], ['!', ['has', 'liftType']]],
         ],
         layout: {
           visibility: 'none',
@@ -419,6 +437,28 @@ function MapView({ active, latitude, longitude, resortName, focusRequest, onSele
           'text-size': 11,
           'text-letter-spacing': 0.03,
           'text-max-angle': 30,
+        },
+        paint: {
+          'text-color': '#813b9b',
+          'text-halo-color': '#ffffff',
+          'text-halo-width': 1.5,
+        },
+      }, firstSymbolLayerId)
+
+      map.addLayer({
+        id: 'ski-lift-labels',
+        type: 'symbol',
+        source: 'ski-overlays',
+        'source-layer': 'lines',
+        minzoom: 12,
+        filter: ['==', ['get', 'kind'], 'lift-label'],
+        layout: {
+          visibility: 'none',
+          'text-field': liftLabel,
+          'text-font': ['Noto Sans Regular'],
+          'text-size': 11,
+          'text-max-width': 12,
+          'text-padding': 1,
         },
         paint: {
           'text-color': '#813b9b',
@@ -642,7 +682,7 @@ function MapView({ active, latitude, longitude, resortName, focusRequest, onSele
     const map = mapRef.current
     if (!map || !mapLoaded) return
 
-    const layerIds = ['ski-piste-areas', 'ski-piste-area-edges', 'ski-pistes', 'ski-freeride', 'ski-lifts', 'ski-piste-names', 'ski-lift-names']
+    const layerIds = ['ski-piste-areas', 'ski-piste-area-edges', 'ski-pistes', 'ski-freeride', 'ski-lifts', 'ski-piste-names', 'ski-lift-names', 'ski-lift-labels']
     layerIds.forEach((layerId) => {
       if (map.getLayer(layerId)) {
         map.setLayoutProperty(layerId, 'visibility', pistesVisible ? 'visible' : 'none')
@@ -651,8 +691,13 @@ function MapView({ active, latitude, longitude, resortName, focusRequest, onSele
   }, [mapLoaded, pistesVisible])
 
   useEffect(() => {
-    if (loadedMap) showFood(loadedMap, foodVisible)
-  }, [loadedMap, foodVisible])
+    if (loadedMap) showPlaces(loadedMap, placesVisible)
+  }, [loadedMap, placesVisible])
+
+  function togglePlaces(layer: PlaceLayer, on: boolean) {
+    setPlacesVisible((current) => ({ ...current, [layer]: on }))
+    storePlacesVisible(layer, on)
+  }
 
   useEffect(() => {
     const map = mapRef.current
@@ -875,14 +920,27 @@ function MapView({ active, latitude, longitude, resortName, focusRequest, onSele
         <label>
           <input
             type="checkbox"
-            checked={foodVisible}
-            onChange={(event) => {
-              setFoodVisible(event.target.checked)
-              storeFoodVisible(event.target.checked)
-            }}
+            checked={placesVisible.eat}
+            onChange={(event) => togglePlaces('eat', event.target.checked)}
           />
+          <PlaceIcon name="food-eat" />
           <span>Places to eat<small>Shown when zoomed in</small></span>
         </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={placesVisible.drinks}
+            onChange={(event) => togglePlaces('drinks', event.target.checked)}
+          />
+          <PlaceIcon name="drinks-bar" />
+          <span>Drinks & après-ski<small>Shown when zoomed in</small></span>
+        </label>
+        {placesVisible.drinks && (
+          <div className="map-overlay-legend" aria-label="Drinks legend">
+            <span><PlaceIcon name="drinks-bar" />Bar or club</span>
+            <span><PlaceIcon name="drinks-apres" />Après-ski</span>
+          </div>
+        )}
         <label>
           <input
             type="checkbox"

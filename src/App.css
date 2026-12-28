@@ -2513,6 +2513,12 @@
   background: #8a8f94;
 }
 
+.place-icon {
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+}
+
 .food-popup span,
 .food-popup small {
   display: block;

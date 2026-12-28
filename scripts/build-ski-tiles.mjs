@@ -16,6 +16,18 @@ const namesFromZoom = 12
 const maxZoom = 13
 const extent = 4096
 const minimumLines = 10_000
+const liftLabels = {
+  gondola: 'Gondola',
+  cable_car: 'Cable car',
+  chair_lift: 'Chairlift',
+  mixed_lift: 'Gondola and chairlift',
+  drag_lift: 'Drag lift',
+  't-bar': 'Drag lift',
+  'j-bar': 'Drag lift',
+  platter: 'Drag lift',
+  rope_tow: 'Rope tow',
+  magic_carpet: 'Magic carpet',
+}
 
 function tileRange(zoom) {
   const count = 2 ** zoom
@@ -56,20 +68,46 @@ async function loadLines(refresh) {
   return updated
 }
 
+/** The point halfway along a line, measured over its length. */
+function middleOf(coordinates) {
+  const scaleX = Math.cos(coordinates[0][1] * (Math.PI / 180))
+  const lengths = coordinates.slice(1).map(([x, y], index) =>
+    Math.hypot((x - coordinates[index][0]) * scaleX, y - coordinates[index][1]))
+  let left = lengths.reduce((sum, length) => sum + length, 0) / 2
+  const index = Math.max(0, lengths.findIndex((length) => {
+    if (left <= length) return true
+    left -= length
+    return false
+  }))
+  const [from, to] = [coordinates[index], coordinates[index + 1]]
+  const share = lengths[index] ? left / lengths[index] : 0
+  return [from[0] + (to[0] - from[0]) * share, from[1] + (to[1] - from[1]) * share]
+}
+
 const { lines } = await loadLines(process.argv.includes('--refresh'))
 const features = lines
   .filter(({ coordinates }) => coordinates.length > 1)
-  .map(({ id, kind, difficulty, name, coordinates }) => ({
+  .map(({ id, kind, difficulty, liftType, name, coordinates }) => ({
     type: 'Feature',
     id,
-    properties: { kind, difficulty, name },
+    properties: { kind, difficulty, name, ...(liftLabels[liftType] && { liftType: liftLabels[liftType] }) },
     geometry: kind === 'piste-area'
       ? { type: 'Polygon', coordinates: [coordinates] }
       : { type: 'LineString', coordinates },
   }))
 
+// Many lifts are too short for a text along the line, so each gets one point for its label.
+const liftLabelPoints = features
+  .filter(({ properties }) => properties.kind === 'lift' && properties.liftType)
+  .map(({ id, properties: { name, liftType }, geometry }) => ({
+    type: 'Feature',
+    id,
+    properties: { kind: 'lift-label', name, liftType },
+    geometry: { type: 'Point', coordinates: middleOf(geometry.coordinates) },
+  }))
+
 const options = { maxZoom, extent, buffer: 64, indexMaxZoom: 8 }
-const detailed = new GeoJSONVT({ type: 'FeatureCollection', features }, options)
+const detailed = new GeoJSONVT({ type: 'FeatureCollection', features: [...features, ...liftLabelPoints] }, options)
 // Names are not drawn when zoomed out, so leave them out to keep those tiles small.
 const overview = new GeoJSONVT({
   type: 'FeatureCollection',
@@ -103,7 +141,7 @@ const archive = createPMTiles(tiles, {
   metadata: {
     name: 'Alpine ski runs and lifts',
     attribution: '© OpenStreetMap contributors',
-    vector_layers: [{ id: 'lines', fields: { kind: 'String', difficulty: 'String', name: 'String' }, minzoom: minZoom, maxzoom: maxZoom }],
+    vector_layers: [{ id: 'lines', fields: { kind: 'String', difficulty: 'String', name: 'String', liftType: 'String' }, minzoom: minZoom, maxzoom: maxZoom }],
   },
 })
 await writeFile(outputUrl, archive)
